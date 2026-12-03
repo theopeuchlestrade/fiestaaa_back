@@ -182,11 +182,9 @@ pub async fn issue_realtime_ticket(
         nonce: Uuid::new_v4().to_string(),
     };
 
-    match encode(
-        &Header::new(Algorithm::HS256),
-        &ticket_claims,
-        &EncodingKey::from_secret(state.jwt_secret.as_bytes()),
-    ) {
+    let encoded = EncodingKey::from_secret(state.jwt_secret.as_bytes())
+        .and_then(|key| encode(&Header::new(Algorithm::HS256), &ticket_claims, &key));
+    match encoded {
         Ok(ticket) => HttpResponse::Ok()
             .insert_header((CACHE_CONTROL, "no-store"))
             .insert_header((PRAGMA, "no-cache"))
@@ -254,11 +252,9 @@ fn decode_realtime_ticket(
 ) -> Result<RealtimeTicketClaims, HttpResponse> {
     let mut validation = Validation::new(Algorithm::HS256);
     validation.validate_exp = true;
-    match decode::<RealtimeTicketClaims>(
-        ticket,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    ) {
+    let decoded = DecodingKey::from_secret(secret.as_bytes())
+        .and_then(|key| decode::<RealtimeTicketClaims>(ticket, &key, &validation));
+    match decoded {
         Ok(data) if data.claims.purpose == REALTIME_TICKET_PURPOSE => Ok(data.claims),
         Ok(_) => Err(HttpResponse::Unauthorized().json(ErrorResponse {
             error: "invalid_ticket".into(),

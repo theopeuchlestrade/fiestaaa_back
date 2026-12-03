@@ -268,6 +268,7 @@ fn encode_session_jwt(
         #[serde(skip_serializing_if = "Option::is_none")]
         session_kind: Option<&'a str>,
     }
+    let key = EncodingKey::from_secret(secret.as_bytes()).map_err(|_| AuthError::JwtFailed)?;
     encode(
         &Header::new(Algorithm::HS256),
         &UniqueClaims {
@@ -275,7 +276,7 @@ fn encode_session_jwt(
             jti: Uuid::new_v4().to_string(),
             session_kind,
         },
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &key,
     )
     .map_err(|_| AuthError::JwtFailed)
 }
@@ -291,22 +292,19 @@ pub fn is_legacy_bearer(req: &HttpRequest, secret: &str) -> bool {
     else {
         return false;
     };
-    decode::<serde_json::Value>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &Validation::new(Algorithm::HS256),
-    )
-    .is_ok_and(|data| data.claims.get("session_kind").is_none())
+    DecodingKey::from_secret(secret.as_bytes())
+        .and_then(|key| {
+            decode::<serde_json::Value>(token, &key, &Validation::new(Algorithm::HS256))
+        })
+        .is_ok_and(|data| data.claims.get("session_kind").is_none())
 }
 
 pub fn decode_jwt(token: &str, secret: &str) -> Result<Claims, HttpResponse> {
     let mut validation = Validation::new(Algorithm::HS256);
     validation.validate_exp = true;
-    match decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    ) {
+    let decoded = DecodingKey::from_secret(secret.as_bytes())
+        .and_then(|key| decode::<Claims>(token, &key, &validation));
+    match decoded {
         Ok(data) => Ok(data.claims),
         Err(e) => {
             let code = match e.kind() {
