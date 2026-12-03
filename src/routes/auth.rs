@@ -1,4 +1,4 @@
-use actix_web::http::header::{CACHE_CONTROL, CONTENT_TYPE, PRAGMA};
+use actix_web::http::header::{CACHE_CONTROL, CONTENT_TYPE, PRAGMA, SET_COOKIE};
 use actix_web::{HttpRequest, HttpResponse, Responder, post, web};
 use log::{error, warn};
 use serde::Deserialize;
@@ -83,7 +83,10 @@ fn token_response(
         .insert_header((CONTENT_TYPE, "application/json"))
         .insert_header((CACHE_CONTROL, "no-store"))
         .insert_header((PRAGMA, "no-cache"))
-        .cookie(build_session_cookie(&token, secure_cookie))
+        .append_header((
+            SET_COOKIE,
+            build_session_cookie(&token, secure_cookie).to_string(),
+        ))
         .json(TokenResponse {
             refresh_token,
             token: if include_body_token {
@@ -1699,7 +1702,10 @@ pub async fn logout(
     }
     let secure_cookie = should_secure_cookie(&req, &state.app_base_url, state.trust_proxy_headers);
     HttpResponse::Ok()
-        .cookie(build_cleared_session_cookie(secure_cookie))
+        .append_header((
+            SET_COOKIE,
+            build_cleared_session_cookie(secure_cookie).to_string(),
+        ))
         .json(StatusResponse {
             status: "logged_out".into(),
         })
