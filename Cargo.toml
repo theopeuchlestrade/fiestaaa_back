@@ -11,7 +11,9 @@ readme = "README.md"
 [dependencies]
 # The API uses plain HTTP/1 behind the reverse proxy. Keep HTTP/2 disabled
 # to avoid Actix's vulnerable h2 0.3 dependency (RUSTSEC-2026-0258).
-actix-web = { version = "4", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "cookies", "unicode", "compat", "ws"] }
+actix-web = { version = "4", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "unicode", "compat", "ws"] }
+# Use the patched cookie crate directly while Actix's cookies feature requires 0.16.
+cookie = { version = "0.18.3", features = ["percent-encode"] }
 actix-files = "0.7"
 actix-multipart = "0.8"
 actix-web-actors = "4"

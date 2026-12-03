@@ -1,4 +1,5 @@
 use actix_multipart::Multipart;
+use actix_web::http::header::SET_COOKIE;
 use actix_web::{HttpRequest, HttpResponse, Responder, delete, get, patch, post, web};
 use futures_util::StreamExt;
 use image::{ImageReader, Limits};
@@ -486,11 +487,15 @@ pub async fn delete_account(state: web::Data<AppState>, req: HttpRequest) -> imp
                 .await;
             }
             HttpResponse::Ok()
-                .cookie(build_cleared_session_cookie(should_secure_cookie(
-                    &req,
-                    &state.app_base_url,
-                    state.trust_proxy_headers,
-                )))
+                .append_header((
+                    SET_COOKIE,
+                    build_cleared_session_cookie(should_secure_cookie(
+                        &req,
+                        &state.app_base_url,
+                        state.trust_proxy_headers,
+                    ))
+                    .to_string(),
+                ))
                 .json(StatusResponse {
                     status: "account_deleted".into(),
                 })
