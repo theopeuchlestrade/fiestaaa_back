@@ -450,7 +450,7 @@ mod tests {
             jsonwebtoken::encode(
                 &header,
                 &signed_claims(&original),
-                &EncodingKey::from_secret(b"test-only-secret"),
+                &EncodingKey::from_secret(b"test-only-secret").expect("test HMAC key"),
             )
             .unwrap(),
         );

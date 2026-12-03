@@ -1236,7 +1236,7 @@ async fn websocket_identity_checks_origin_purpose_expiry_version_and_membership(
         let ticket = jsonwebtoken::encode(
             &jsonwebtoken::Header::default(),
             &payload,
-            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes())?,
         )?;
         let response = call!(app, get, format!("/ws?ticket={ticket}"), "", json!({}));
         assert!(matches!(
