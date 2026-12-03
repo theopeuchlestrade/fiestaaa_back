@@ -36,6 +36,8 @@ LABEL org.opencontainers.image.source="https://github.com/theopeuchlestrade/fies
 
 RUN apt-get update \
  && apt-get -o Acquire::Retries=0 install -y --no-install-recommends --only-upgrade apt \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
+        libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 zlib1g \
  && apt-get install -y --no-install-recommends ca-certificates curl libgnutls30 libpcre2-8-0=10.42-1+deb12u2 libssl3 perl-base=5.36.0-7+deb12u4 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 10001 fiestaaa \

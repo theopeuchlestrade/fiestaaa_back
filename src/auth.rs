@@ -1,5 +1,4 @@
-use actix_web::cookie::{Cookie, SameSite, time::Duration};
-use actix_web::http::header::AUTHORIZATION;
+use actix_web::http::header::{AUTHORIZATION, COOKIE};
 use actix_web::{
     Error, FromRequest, HttpRequest, HttpResponse, dev::Payload, error::InternalError, web,
 };
@@ -7,13 +6,14 @@ use argon2::{
     Argon2,
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
+use cookie::{Cookie, SameSite};
 use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode, errors::ErrorKind,
 };
 use once_cell::sync::Lazy;
 use sqlx::{Pool, Postgres};
 use std::{future::Future, pin::Pin};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
@@ -159,22 +159,22 @@ pub fn should_secure_cookie(
 }
 
 pub fn build_session_cookie(token: &str, secure: bool) -> Cookie<'static> {
-    Cookie::build(SESSION_COOKIE_NAME, token.to_string())
+    Cookie::build((SESSION_COOKIE_NAME, token.to_string()))
         .http_only(true)
         .same_site(SameSite::Lax)
         .path("/")
         .secure(secure)
-        .finish()
+        .build()
 }
 
 pub fn build_cleared_session_cookie(secure: bool) -> Cookie<'static> {
-    Cookie::build(SESSION_COOKIE_NAME, "")
+    Cookie::build((SESSION_COOKIE_NAME, ""))
         .http_only(true)
         .same_site(SameSite::Lax)
         .path("/")
         .secure(secure)
         .max_age(Duration::seconds(0))
-        .finish()
+        .build()
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -326,6 +326,20 @@ fn token_hash(token: &str) -> String {
     sha256_hex(token)
 }
 
+fn session_cookie_token(req: &HttpRequest) -> Option<String> {
+    let mut token = None;
+    for header in req.headers().get_all(COOKIE) {
+        let value = std::str::from_utf8(header.as_bytes()).ok()?;
+        if token.is_none() {
+            token = Cookie::split_parse_encoded(value)
+                .filter_map(Result::ok)
+                .find(|cookie| cookie.name() == SESSION_COOKIE_NAME)
+                .map(|cookie| cookie.value().to_owned());
+        }
+    }
+    token
+}
+
 fn extract_token_from_auth(req: &HttpRequest) -> Result<String, HttpResponse> {
     let header = req
         .headers()
@@ -340,8 +354,8 @@ fn extract_token_from_auth(req: &HttpRequest) -> Result<String, HttpResponse> {
             }));
         }
         Ok(header_val[prefix.len()..].to_string())
-    } else if let Some(cookie) = req.cookie(SESSION_COOKIE_NAME) {
-        Ok(cookie.value().to_string())
+    } else if let Some(token) = session_cookie_token(req) {
+        Ok(token)
     } else {
         Err(HttpResponse::Unauthorized().json(ErrorResponse {
             error: "missing_authorization_header".into(),
@@ -356,10 +370,7 @@ fn extract_token_from_auth_optional(req: &HttpRequest) -> Option<String> {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .map(ToOwned::to_owned)
-        .or_else(|| {
-            req.cookie(SESSION_COOKIE_NAME)
-                .map(|cookie| cookie.value().to_string())
-        })
+        .or_else(|| session_cookie_token(req))
 }
 
 pub async fn cleanup_expired_revoked_tokens(db: &Pool<Postgres>) -> sqlx::Result<u64> {
@@ -559,7 +570,8 @@ mod tests {
         build_cleared_session_cookie, build_session_cookie, hash_password, session_cookie_name,
         should_secure_cookie, validate_password_strength, verify_password,
     };
-    use actix_web::{cookie::SameSite, test::TestRequest};
+    use actix_web::{http::header::COOKIE, test::TestRequest};
+    use cookie::SameSite;
 
     #[test]
     fn password_hash_round_trip_verifies_plaintext() {
@@ -643,6 +655,16 @@ mod tests {
         assert_eq!(cleared.http_only(), Some(true));
         assert_eq!(cleared.secure(), Some(false));
         assert!(cleared.max_age().is_some());
+    }
+
+    #[test]
+    fn session_cookie_lookup_decodes_the_first_match_across_headers() {
+        let req = TestRequest::default()
+            .append_header((COOKIE, "unrelated=ok; malformed"))
+            .append_header((COOKIE, "fiestaaa_session=a%2Eb; fiestaaa_session=other"))
+            .to_http_request();
+
+        assert_eq!(super::session_cookie_token(&req).as_deref(), Some("a.b"));
     }
 }
 
