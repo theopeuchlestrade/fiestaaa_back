@@ -1,7 +1,11 @@
 use time::{Duration, OffsetDateTime};
 mod common;
 
-use actix_web::{App, cookie::Cookie, http::StatusCode, test};
+use actix_web::{
+    App,
+    http::{StatusCode, header::COOKIE},
+    test,
+};
 use fiestaaa_back::{
     auth::{self, encode_jwt, hash_password, now_ts},
     models::Claims,
@@ -189,7 +193,10 @@ async fn tokens_cookie_precedence_expiry_wrong_signature_and_logout_are_bounded(
         &app,
         test::TestRequest::get()
             .uri("/me")
-            .cookie(Cookie::new(auth::session_cookie_name(), qa.token.clone()))
+            .insert_header((
+                COOKIE,
+                format!("{}={}", auth::session_cookie_name(), qa.token),
+            ))
             .to_request(),
     )
     .await;
@@ -198,7 +205,10 @@ async fn tokens_cookie_precedence_expiry_wrong_signature_and_logout_are_bounded(
         &app,
         test::TestRequest::get()
             .uri("/me")
-            .cookie(Cookie::new(auth::session_cookie_name(), qa.token.clone()))
+            .insert_header((
+                COOKIE,
+                format!("{}={}", auth::session_cookie_name(), qa.token),
+            ))
             .insert_header(("Authorization", "Basic invalid"))
             .to_request(),
     )
