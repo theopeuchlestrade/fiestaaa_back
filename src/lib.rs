@@ -30,7 +30,7 @@ pub fn install_rustls_crypto_provider() {
     static INIT: OnceLock<()> = OnceLock::new();
 
     INIT.get_or_init(|| {
-        rustls::crypto::ring::default_provider()
+        rustls::crypto::aws_lc_rs::default_provider()
             .install_default()
             .expect("failed to install rustls crypto provider");
     });
