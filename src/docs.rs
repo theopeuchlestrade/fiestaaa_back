@@ -202,7 +202,7 @@ mod tests {
         let document = serde_json::to_string_pretty(&ApiDoc::openapi()).expect("OpenAPI JSON");
         assert_eq!(
             sha256_hex(&document),
-            "264c6e9e4769c909d3f177fad0c08a095260011f24e8e6c5f948569b49cab941",
+            "3c62b42ae79ccc209dd5c00d355d0dacb3a11782d41ae3941e26b12c42efe91e",
             "OpenAPI changed: review the generated contract, then update this hash"
         );
     }

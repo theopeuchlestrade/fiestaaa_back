@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-07
+
+### Security
+
+- Update serde_json to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+- Refresh the TLS and HTTP dependency chains, including Rustls, Quinn, Actix and the Debian runtime security packages.
+
+### Dependencies
+
+- Use the AWS-LC provider for Rustls and upgrade jsonwebtoken to 12.
+- Replace Chrono with time and Jiff, preserving the existing API payloads and database schema.
+- Refresh SQLx, Redis, Actix and the Rust container builder.
+
 ## [0.6.2] - 2026-11-02
 
 ### Dependencies
