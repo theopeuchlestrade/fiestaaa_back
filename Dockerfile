@@ -1,5 +1,5 @@
 # Pinned Rust builder base. Rustup keeps the exact project toolchain selected.
-FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS builder
+FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS builder
 
 ARG RUST_VERSION=1.99.1
 
@@ -37,7 +37,7 @@ LABEL org.opencontainers.image.source="https://github.com/theopeuchlestrade/fies
 RUN apt-get update \
  && apt-get -o Acquire::Retries=0 install -y --no-install-recommends --only-upgrade apt \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
-        libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 zlib1g \
+        bsdutils libc-bin libc6 libmount1 libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 zlib1g \
  && apt-get install -y --no-install-recommends ca-certificates curl libgnutls30 libpcre2-8-0=10.42-1+deb12u2 libssl3 perl-base=5.36.0-7+deb12u4 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 10001 fiestaaa \
