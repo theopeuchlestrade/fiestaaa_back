@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-15
+
+### Security
+
+- Update glibc and util-linux packages in the Debian runtime image.
+
+### Changed
+
+- Refresh Rust dependencies, including Actix Web 4.22.0, and update the Rust builder image to 1.100.1.
+- Update the CI installer for dependency auditing and coverage to 2.90.19.
+
 ## [0.6.3] - 2026-12-07
 
 ### Security
