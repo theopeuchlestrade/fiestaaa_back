@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-16
+
+### Security
+
+- Update the `rsa` crate to 0.10.0 for RUSTSEC-2023-0071 (Marvin Attack timing sidechannel), resolving Dependabot alert #5. The crate is only a dev-dependency. Test RSA key generation now uses the 0.10 API.
+- Restrict Apple signing key requests to the expected endpoint and reject redirects.
+- Limit avatar deletion to canonical UUID v4 JPEG filenames in the configured upload directory.
+- Require Secure session cookies when signing in and out, except for local HTTP development on localhost, 127.0.0.1 or ::1.
+- Remove participant identifiers from carpool creation, join and departure logs.
+- Generate a random dummy password for missing accounts and fresh test credentials for each integration test binary.
+- Upgrade Debian `login` and `passwd` in the runtime image to address CVE-2026-150246.
+
 ## [0.6.4] - 2026-12-15
 
 ### Security
