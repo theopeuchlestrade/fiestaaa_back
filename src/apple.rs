@@ -333,10 +333,8 @@ mod tests {
     use actix_web::{App, HttpResponse, HttpServer, web};
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
-    use rsa::{
-        RsaPrivateKey, RsaPublicKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng,
-        traits::PublicKeyParts,
-    };
+    use rand::rngs::SysRng;
+    use rsa::{PrivateKey, PublicKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
 
     struct SigningKey {
         private_der: Vec<u8>,
@@ -346,12 +344,12 @@ mod tests {
 
     impl SigningKey {
         fn generate() -> Self {
-            let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
-            let public = RsaPublicKey::from(&private);
+            let private = PrivateKey::new(&mut SysRng, 2048).unwrap();
+            let public = PublicKey::from(&private);
             Self {
                 private_der: private.to_pkcs1_der().unwrap().as_bytes().to_vec(),
-                modulus: URL_SAFE_NO_PAD.encode(public.n().to_bytes_be()),
-                exponent: URL_SAFE_NO_PAD.encode(public.e().to_bytes_be()),
+                modulus: URL_SAFE_NO_PAD.encode(public.n().to_be_bytes_trimmed_vartime()),
+                exponent: URL_SAFE_NO_PAD.encode(public.e().to_be_bytes_trimmed_vartime()),
             }
         }
 

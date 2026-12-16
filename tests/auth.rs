@@ -18,10 +18,8 @@ use fiestaaa_back::{
     security::sha256_hex,
 };
 use once_cell::sync::Lazy;
-use rsa::{
-    RsaPrivateKey, RsaPublicKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng,
-    traits::PublicKeyParts,
-};
+use rand::rngs::SysRng;
+use rsa::{PrivateKey, PublicKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -40,9 +38,9 @@ struct TestAppleKey {
 
 impl TestAppleKey {
     fn generate() -> Self {
-        let mut rng = OsRng;
-        let private_key = RsaPrivateKey::new(&mut rng, 2048).expect("generate test apple rsa key");
-        let public_key = RsaPublicKey::from(&private_key);
+        let mut rng = SysRng;
+        let private_key = PrivateKey::new(&mut rng, 2048).expect("generate test apple rsa key");
+        let public_key = PublicKey::from(&private_key);
         let private_der = private_key
             .to_pkcs1_der()
             .expect("encode test apple rsa key")
@@ -50,8 +48,8 @@ impl TestAppleKey {
             .to_vec();
 
         Self {
-            modulus: URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be()),
-            exponent: URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be()),
+            modulus: URL_SAFE_NO_PAD.encode(public_key.n().to_be_bytes_trimmed_vartime()),
+            exponent: URL_SAFE_NO_PAD.encode(public_key.e().to_be_bytes_trimmed_vartime()),
             private_der,
         }
     }
