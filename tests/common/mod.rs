@@ -8,6 +8,13 @@ use once_cell::sync::Lazy;
 use sqlx::{AssertSqlSafe, PgPool};
 use tokio::sync::Mutex;
 
+// Each integration test binary gets a fresh credential, stable across seed and login.
+#[allow(dead_code)]
+pub fn fixture_password() -> &'static str {
+    static PASSWORD: Lazy<String> = Lazy::new(|| format!("Qa1!{}", uuid::Uuid::new_v4()));
+    PASSWORD.as_str()
+}
+
 pub static DB_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 const TEST_DATA_ENCRYPTION_KEY: &str = "test-data-encryption-key-32-chars!!";
 const TEST_DATA_LOOKUP_KEY: &str = "test-data-lookup-key-32-chars!!!!!!";

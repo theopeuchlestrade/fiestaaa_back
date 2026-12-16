@@ -259,7 +259,7 @@ async fn register_creates_pending_registration_and_completes_user() -> Result<()
     let app = test::init_service(App::new().app_data(state).configure(routes::configure)).await;
 
     let email = "Admin@Test.com";
-    let password = "Sup3rSecurePass!";
+    let password = common::fixture_password();
     let handle = "admin_test";
 
     let resp = test::call_service(
@@ -758,7 +758,7 @@ async fn register_hides_duplicate_email_state() -> Result<(), Box<dyn Error>> {
     let state = build_state(pool.clone(), "secret", &[]);
     let app = test::init_service(App::new().app_data(state).configure(routes::configure)).await;
 
-    let hash = hash_password("Sup3rSecurePass!")?;
+    let hash = hash_password(common::fixture_password())?;
     sqlx::query(
         "INSERT INTO users (email_ciphertext, email_lookup_hash, password_hash, handle)
          VALUES (fiestaaa_encrypt_text($1), fiestaaa_email_lookup($1), $2, $3)",
@@ -775,7 +775,7 @@ async fn register_hides_duplicate_email_state() -> Result<(), Box<dyn Error>> {
             .uri("/auth/register")
             .set_json(serde_json::json!({
                 "email": "dup@example.com",
-                "password": "Sup3rSecurePass!"
+                "password": common::fixture_password()
             }))
             .to_request(),
     )
