@@ -11,10 +11,10 @@ use fiestaaa_back::{
     },
 };
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use rand::rngs::SysRng;
 use rsa::{
-    RsaPrivateKey, RsaPublicKey,
+    PrivateKey, PublicKey,
     pkcs8::{EncodePrivateKey, LineEnding},
-    rand_core::OsRng,
     traits::PublicKeyParts,
 };
 use serde_json::{Value, json};
@@ -42,10 +42,10 @@ async fn device(pool: &PgPool, id: i64, token: &str) {
     sqlx::query("INSERT INTO user_devices(user_id,fcm_token_ciphertext,fcm_token_lookup_hash,platform) VALUES($1,fiestaaa_encrypt_text($2),fiestaaa_lookup_text($2),'ios')").bind(id).bind(token).execute(pool).await.unwrap();
 }
 fn signing_key() -> (String, Value) {
-    let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
-    let public = RsaPublicKey::from(&private);
+    let private = PrivateKey::new(&mut SysRng, 2048).unwrap();
+    let public = PublicKey::from(&private);
     let pem = private.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
-    let jwks = json!({"keys":[{"kty":"RSA","kid":"fixture-kid","alg":"RS256","use":"sig","n":URL_SAFE_NO_PAD.encode(public.n().to_bytes_be()),"e":URL_SAFE_NO_PAD.encode(public.e().to_bytes_be())}]});
+    let jwks = json!({"keys":[{"kty":"RSA","kid":"fixture-kid","alg":"RS256","use":"sig","n":URL_SAFE_NO_PAD.encode(public.n().to_be_bytes_trimmed_vartime()),"e":URL_SAFE_NO_PAD.encode(public.e().to_be_bytes_trimmed_vartime())}]});
     (pem, jwks)
 }
 fn identity(pem: &str, sub: &str, aud: &str) -> String {
