@@ -1,12 +1,12 @@
 # Rust lines coverage
 
-Commit: `ab8c13a770b72d9da5ab884338fa62e9a1d91944` · 2026-12-16T13:38:29.588Z
+Commit: `eaf06210f0fedd4f07a5a46ccd3c73ef6d189a09` · 2026-12-16T13:51:44.358Z
 
 | Measure | Covered / total | Coverage | Enforced / target |
 |---|---:|---:|---:|
-| Raw collector | 10537/13417 | 78.53% | — |
-| Application | 10537/13417 | 78.53% | 75% / 75% |
-| authentication-sessions | 1833/2214 | 82.79% | 80% / 80% |
+| Raw collector | 10560/13438 | 78.58% | — |
+| Application | 10560/13438 | 78.58% | 75% / 75% |
+| authentication-sessions | 1856/2235 | 83.04% | 80% / 80% |
 | permissions-participation | 1530/1860 | 82.26% | 80% / 80% |
 | recovery-deletion | 93/103 | 90.29% | 80% / 80% |
 | notifications-qr | 1284/1546 | 83.05% | 80% / 80% |
@@ -50,4 +50,4 @@ None.
 
 Coverage does not certify native providers, physical devices or store delivery.
 
-[Source CI](https://github.com/theopeuchlestrade/fiestaaa_back/actions/runs/49808982018)
+[Source CI](https://github.com/theopeuchlestrade/fiestaaa_back/actions/runs/49811344528)
