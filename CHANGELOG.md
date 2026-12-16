@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-16
+
+### Security
+
+- Update the `rsa` crate to 0.10.0 for RUSTSEC-2023-0071 (Marvin Attack timing sidechannel), resolving Dependabot alert #5. The crate is only a dev-dependency; test RSA key generation now uses the 0.10 API.
+
 ## [0.6.4] - 2026-12-15
 
 ### Security
