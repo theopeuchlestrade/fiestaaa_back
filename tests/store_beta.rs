@@ -9,7 +9,7 @@ use fiestaaa_back::{
 use serde_json::json;
 use uuid::Uuid;
 async fn seed(pool: &sqlx::PgPool, email: &str, handle: &str) -> (i64, Uuid, String) {
-    let (id,public):(i64,Uuid)=sqlx::query_as("INSERT INTO users(email_ciphertext,email_lookup_hash,password_hash,handle) VALUES(fiestaaa_encrypt_text($1),fiestaaa_email_lookup($1),$2,$3) RETURNING id,public_id").bind(email).bind(hash_password("OriginalPassword1!").unwrap()).bind(handle).fetch_one(pool).await.unwrap();
+    let (id,public):(i64,Uuid)=sqlx::query_as("INSERT INTO users(email_ciphertext,email_lookup_hash,password_hash,handle) VALUES(fiestaaa_encrypt_text($1),fiestaaa_email_lookup($1),$2,$3) RETURNING id,public_id").bind(email).bind(hash_password(common::fixture_password()).unwrap()).bind(handle).fetch_one(pool).await.unwrap();
     let token = encode_jwt(
         &Claims {
             sub: public.to_string(),
@@ -24,6 +24,7 @@ async fn seed(pool: &sqlx::PgPool, email: &str, handle: &str) -> (i64, Uuid, Str
 }
 #[actix_web::test]
 async fn recovery_consumes_once_and_revokes_all_sessions() {
+    let changed_password = &format!("Reset2!{}", uuid::Uuid::new_v4());
     let Some(pool) = common::obtain_pool().await else {
         return;
     };
@@ -58,7 +59,7 @@ async fn recovery_consumes_once_and_revokes_all_sessions() {
             &app,
             test::TestRequest::post()
                 .uri("/auth/password-reset/confirm")
-                .set_json(json!({"token":raw,"password":"ChangedPassword2!"}))
+                .set_json(json!({"token":raw,"password":changed_password}))
                 .to_request(),
         )
         .await;
@@ -78,14 +79,14 @@ async fn recovery_consumes_once_and_revokes_all_sessions() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert!(verify_password(&hash, "ChangedPassword2!"));
-    assert!(!verify_password(&hash, "OriginalPassword1!"));
+    assert!(verify_password(&hash, changed_password));
+    assert!(!verify_password(&hash, common::fixture_password()));
     let response = test::call_service(
         &app,
         test::TestRequest::post()
             .uri("/auth/login")
             .insert_header(("X-Fiestaaa-Auth-Response", "bearer"))
-            .set_json(json!({"identifier":"reset@example.test","password":"ChangedPassword2!"}))
+            .set_json(json!({"identifier":"reset@example.test","password":changed_password}))
             .to_request(),
     )
     .await;
@@ -106,6 +107,7 @@ async fn recovery_consumes_once_and_revokes_all_sessions() {
 }
 #[actix_web::test]
 async fn expired_and_social_only_recovery_are_rejected() {
+    let changed_password = &format!("Reset2!{}", uuid::Uuid::new_v4());
     let Some(pool) = common::obtain_pool().await else {
         return;
     };
@@ -143,7 +145,7 @@ async fn expired_and_social_only_recovery_are_rejected() {
         &app,
         test::TestRequest::post()
             .uri("/auth/password-reset/confirm")
-            .set_json(json!({"token":raw,"password":"ChangedPassword2!"}))
+            .set_json(json!({"token":raw,"password":changed_password}))
             .to_request(),
     )
     .await;

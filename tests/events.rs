@@ -107,7 +107,7 @@ async fn seed_item_with_kind(
 }
 
 async fn seed_user(pool: &PgPool, email: &str) -> sqlx::Result<i64> {
-    let hash = hash_password("password").expect("hash");
+    let hash = hash_password(common::fixture_password()).expect("hash");
     let handle = email
         .split('@')
         .next()

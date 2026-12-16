@@ -21,7 +21,7 @@ async fn mobile_sessions_renew_rotate_and_revoke_without_daily_login()
         VALUES (fiestaaa_encrypt_text($1), fiestaaa_email_lookup($1), $2, 'sessionuser')",
     )
     .bind("session@example.invalid")
-    .bind(hash_password("TestPassword123!")?)
+    .bind(hash_password(common::fixture_password())?)
     .execute(&pool)
     .await?;
     let app = test::init_service(
@@ -35,7 +35,7 @@ async fn mobile_sessions_renew_rotate_and_revoke_without_daily_login()
         ($mode:expr) => {{
             let response = test::call_service(&app, test::TestRequest::post().uri("/auth/login")
                 .insert_header(("X-Fiestaaa-Auth-Response", $mode))
-                .set_json(json!({"identifier":"sessionuser", "password":"TestPassword123!"})).to_request()).await;
+                .set_json(json!({"identifier":"sessionuser", "password":common::fixture_password()})).to_request()).await;
             assert_eq!(response.status(), StatusCode::OK);
             test::read_body_json::<Value, _>(response).await
         }};

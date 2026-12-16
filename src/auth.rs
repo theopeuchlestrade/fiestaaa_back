@@ -68,7 +68,7 @@ pub fn verify_password(hash: &str, password: &str) -> bool {
 }
 
 static DUMMY_PASSWORD_HASH: Lazy<String> = Lazy::new(|| {
-    hash_password("fiestaaa-dummy-password-never-used")
+    hash_password(&random_password_token())
         .expect("the Argon2 dummy password hash must be creatable")
 });
 
@@ -573,11 +573,11 @@ mod tests {
 
     #[test]
     fn password_hash_round_trip_verifies_plaintext() {
-        let password = "Sup3rSecurePass!";
+        let password = &super::random_password_token();
         let hash = hash_password(password).expect("hash");
 
         assert!(verify_password(&hash, password));
-        assert!(!verify_password(&hash, "wrong-password"));
+        assert!(!verify_password(&hash, &super::random_password_token()));
         assert_ne!(hash, hash_password(password).expect("fresh random salt"));
     }
 
@@ -586,8 +586,11 @@ mod tests {
         // Argon2 0.5's PHC test vector: stored hashes must survive the upgrade.
         let hash = "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc";
         assert!(verify_password(hash, "password"));
-        assert!(!verify_password(hash, "wrong-password"));
-        assert!(!verify_password("invalid-phc-hash", "password"));
+        assert!(!verify_password(hash, &super::random_password_token()));
+        assert!(!verify_password(
+            "invalid-phc-hash",
+            &super::random_password_token()
+        ));
     }
 
     #[test]

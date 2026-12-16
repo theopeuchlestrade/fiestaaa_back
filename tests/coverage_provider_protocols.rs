@@ -36,7 +36,7 @@ impl Drop for FixtureFiles {
     }
 }
 async fn user(pool: &PgPool) -> i64 {
-    sqlx::query_scalar("INSERT INTO users(email_ciphertext,email_lookup_hash,password_hash,handle) VALUES(fiestaaa_encrypt_text('provider@example.invalid'),fiestaaa_email_lookup('provider@example.invalid'),$1,'providerqa') RETURNING id").bind(hash_password("ProviderFixture1!").unwrap()).fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("INSERT INTO users(email_ciphertext,email_lookup_hash,password_hash,handle) VALUES(fiestaaa_encrypt_text('provider@example.invalid'),fiestaaa_email_lookup('provider@example.invalid'),$1,'providerqa') RETURNING id").bind(hash_password(common::fixture_password()).unwrap()).fetch_one(pool).await.unwrap()
 }
 async fn device(pool: &PgPool, id: i64, token: &str) {
     sqlx::query("INSERT INTO user_devices(user_id,fcm_token_ciphertext,fcm_token_lookup_hash,platform) VALUES($1,fiestaaa_encrypt_text($2),fiestaaa_lookup_text($2),'ios')").bind(id).bind(token).execute(pool).await.unwrap();
