@@ -1651,21 +1651,47 @@ pub(crate) async fn fetch_apple_decoding_key(
     state: &web::Data<AppState>,
     kid: &str,
 ) -> Option<jsonwebtoken::DecodingKey> {
-    fetch_apple_decoding_key_from(&state.http_client, &state.apple_jwks_url, kid).await
+    fetch_apple_decoding_key_from(&state.apple_jwks_url, kid).await
+}
+
+const APPLE_KEYS: &str = "https://appleid.apple.com/auth/keys";
+
+fn apple_keys_endpoint(url: &str) -> Option<reqwest::Url> {
+    if url == APPLE_KEYS {
+        return reqwest::Url::parse(APPLE_KEYS).ok();
+    }
+    // Integration tests inject an ephemeral loopback server via AppState.
+    let (port, path) = url.strip_prefix("http://127.0.0.1:")?.split_once('/')?;
+    let port = port.parse::<std::num::NonZeroU16>().ok()?;
+    match path {
+        "keys" => reqwest::Url::parse(&format!("http://127.0.0.1:{port}/keys")).ok(),
+        "apple/keys" => reqwest::Url::parse(&format!("http://127.0.0.1:{port}/apple/keys")).ok(),
+        _ => None,
+    }
 }
 
 pub(crate) async fn fetch_apple_decoding_key_from(
-    client: &reqwest::Client,
     jwks_url: &str,
     kid: &str,
 ) -> Option<jsonwebtoken::DecodingKey> {
-    let resp = client
-        .get(jwks_url)
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .expect("Apple JWKS client")
+    });
+    let resp = CLIENT
+        .get(apple_keys_endpoint(jwks_url)?)
         .send()
         .await
         .ok()?
         .error_for_status()
         .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
     let jwks: AppleJwkSet = resp.json().await.ok()?;
     let key = jwks.keys.into_iter().find(|k| k.kid == kid)?;
     jsonwebtoken::DecodingKey::from_rsa_components(&key.n, &key.e).ok()
@@ -1783,6 +1809,19 @@ pub async fn login(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn restrict_apple_keys_endpoint() {
+        assert!(super::apple_keys_endpoint(super::APPLE_KEYS).is_some());
+        for url in [
+            "https://appleid.apple.com.example.org/auth/keys",
+            "https://appleid.apple.com@other.example/auth/keys",
+            "http://127.0.0.1:80/other",
+            "http://127.0.0.1:80@other.example/keys",
+        ] {
+            assert!(super::apple_keys_endpoint(url).is_none());
+        }
+    }
+
     use super::{
         google_subject, is_valid_registration_email, json_truthy, normalize_provider_email,
     };
