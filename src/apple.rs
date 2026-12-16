@@ -131,7 +131,6 @@ pub async fn save_code(
     }
     let value: serde_json::Value = response.json().await.map_err(|_| "apple_exchange_failed")?;
     validate_exchanged_identity_token(
-        &state.http_client,
         &state.apple_jwks_url,
         claims,
         value["id_token"].as_str().ok_or("apple_exchange_failed")?,
@@ -147,7 +146,6 @@ pub async fn save_code(
 }
 
 async fn validate_exchanged_identity_token(
-    client: &reqwest::Client,
     jwks_url: &str,
     original: &AppleClaims,
     encoded: &str,
@@ -163,7 +161,7 @@ async fn validate_exchanged_identity_token(
         .ok_or("invalid_apple_code")?;
     // Apple can use a different signing key for this newly issued token.
     // Resolve its own key from Apple's trusted JWKS, never from the token URL.
-    let key = crate::routes::auth::fetch_apple_decoding_key_from(client, jwks_url, kid)
+    let key = crate::routes::auth::fetch_apple_decoding_key_from(jwks_url, kid)
         .await
         .ok_or_else(|| {
             log::warn!("Apple exchanged signing key unavailable");
@@ -408,7 +406,6 @@ mod tests {
         .run();
         let handle = server.handle();
         let task = actix_web::rt::spawn(server);
-        let client = reqwest::Client::new();
         let original = claims();
         let token = second.token(Some("exchanged"), &original);
         let old_key = DecodingKey::from_rsa_components(&first.modulus, &first.exponent).unwrap();
@@ -417,13 +414,13 @@ mod tests {
         // Reproduce the old failure when Apple's two responses use different keys.
         assert!(jsonwebtoken::decode::<AppleClaims>(&token, &old_key, &old_validation).is_err());
         assert_eq!(
-            validate_exchanged_identity_token(&client, &url, &original, &token).await,
+            validate_exchanged_identity_token(&url, &original, &token).await,
             Ok(())
         );
         // The same signing key continues to work as well.
         let same_key_token = first.token(Some("initial"), &original);
         assert_eq!(
-            validate_exchanged_identity_token(&client, &url, &original, &same_key_token).await,
+            validate_exchanged_identity_token(&url, &original, &same_key_token).await,
             Ok(())
         );
 
@@ -454,13 +451,13 @@ mod tests {
         );
         for token in invalid {
             assert_eq!(
-                validate_exchanged_identity_token(&client, &url, &original, &token).await,
+                validate_exchanged_identity_token(&url, &original, &token).await,
                 Err("invalid_apple_code")
             );
         }
         let unknown = second.token(Some("unpublished-key"), &original);
         assert_eq!(
-            validate_exchanged_identity_token(&client, &url, &original, &unknown).await,
+            validate_exchanged_identity_token(&url, &original, &unknown).await,
             Err("apple_exchange_failed")
         );
         handle.stop(true).await;

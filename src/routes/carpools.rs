@@ -505,10 +505,7 @@ pub async fn create_carpool(
     };
 
     let payload = payload.into_inner();
-    info!(
-        "Received carpool create request for event {} by user {}",
-        *event_id, user_id
-    );
+    info!("Carpool creation requested");
 
     let origin = payload.origin.trim().to_string();
     if origin.is_empty() {
@@ -567,10 +564,7 @@ pub async fn create_carpool(
 
     if existing_carpool.is_some() {
         let _ = tx.rollback().await;
-        warn!(
-            "User {} is already in a carpool for event {}",
-            user_id, *event_id
-        );
+        warn!("Duplicate carpool participation rejected");
         return HttpResponse::BadRequest().json(ErrorResponse {
             error: "already_in_carpool".into(),
             details: Some("Vous êtes déjà dans un covoiturage pour cet événement".into()),
@@ -631,10 +625,7 @@ pub async fn create_carpool(
         return server_error();
     }
 
-    info!(
-        "Carpool {} created by user {} for event {}",
-        carpool_id, user_id, event_id
-    );
+    info!("Carpool created");
 
     publish_event(
         &state.redis_client,
@@ -1137,7 +1128,7 @@ pub async fn join_carpool(
         return server_error();
     }
 
-    info!("User {} joined carpool {}", user_id, carpool_id);
+    info!("Carpool passenger joined");
 
     publish_event(
         &state.redis_client,
@@ -1255,7 +1246,7 @@ pub async fn leave_carpool(
         return server_error();
     }
 
-    info!("User {} left carpool {}", user_id, carpool_id);
+    info!("Carpool passenger left");
 
     publish_event(
         &state.redis_client,
