@@ -1,11 +1,11 @@
 # Rust lines coverage
 
-Commit: `eaf06210f0fedd4f07a5a46ccd3c73ef6d189a09` · 2026-12-16T13:51:44.358Z
+Commit: `ea4cee543304ad0fa9b964a9ec8b04a707010607` · 2026-12-16T14:05:27.519Z
 
 | Measure | Covered / total | Coverage | Enforced / target |
 |---|---:|---:|---:|
-| Raw collector | 10560/13438 | 78.58% | — |
-| Application | 10560/13438 | 78.58% | 75% / 75% |
+| Raw collector | 10560/13436 | 78.59% | — |
+| Application | 10560/13436 | 78.59% | 75% / 75% |
 | authentication-sessions | 1856/2235 | 83.04% | 80% / 80% |
 | permissions-participation | 1530/1860 | 82.26% | 80% / 80% |
 | recovery-deletion | 93/103 | 90.29% | 80% / 80% |
@@ -20,7 +20,7 @@ Result: **passed**.
 
 - `src/routes/events/items.rs`: 304 uncovered collector lines (41.76%)
 - `src/routes/auth.rs`: 298 uncovered collector lines (78.31%)
-- `src/routes/carpools.rs`: 271 uncovered collector lines (70.70%)
+- `src/routes/carpools.rs`: 269 uncovered collector lines (70.86%)
 - `src/routes/invitations.rs`: 251 uncovered collector lines (78.44%)
 - `src/routes/events/polls.rs`: 167 uncovered collector lines (67.38%)
 - `src/routes/events/mod.rs`: 165 uncovered collector lines (78.79%)
@@ -50,4 +50,4 @@ None.
 
 Coverage does not certify native providers, physical devices or store delivery.
 
-[Source CI](https://github.com/theopeuchlestrade/fiestaaa_back/actions/runs/49811344528)
+[Source CI](https://github.com/theopeuchlestrade/fiestaaa_back/actions/runs/49813799272)
