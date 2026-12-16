@@ -68,7 +68,7 @@ pub fn verify_password(hash: &str, password: &str) -> bool {
 }
 
 static DUMMY_PASSWORD_HASH: Lazy<String> = Lazy::new(|| {
-    hash_password("fiestaaa-dummy-password-never-used")
+    hash_password(&random_password_token())
         .expect("the Argon2 dummy password hash must be creatable")
 });
 
@@ -145,7 +145,12 @@ pub fn should_secure_cookie(
     app_base_url: &str,
     trust_proxy_headers: bool,
 ) -> bool {
-    if app_base_url.starts_with("https://") {
+    // Fail closed on missing, malformed or non-local configuration.
+    let local_http = reqwest::Url::parse(app_base_url).is_ok_and(|url| {
+        url.scheme() == "http"
+            && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    });
+    if !local_http {
         return true;
     }
 
@@ -573,11 +578,11 @@ mod tests {
 
     #[test]
     fn password_hash_round_trip_verifies_plaintext() {
-        let password = "Sup3rSecurePass!";
+        let password = &super::random_password_token();
         let hash = hash_password(password).expect("hash");
 
         assert!(verify_password(&hash, password));
-        assert!(!verify_password(&hash, "wrong-password"));
+        assert!(!verify_password(&hash, &super::random_password_token()));
         assert_ne!(hash, hash_password(password).expect("fresh random salt"));
     }
 
@@ -586,8 +591,11 @@ mod tests {
         // Argon2 0.5's PHC test vector: stored hashes must survive the upgrade.
         let hash = "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc";
         assert!(verify_password(hash, "password"));
-        assert!(!verify_password(hash, "wrong-password"));
-        assert!(!verify_password("invalid-phc-hash", "password"));
+        assert!(!verify_password(hash, &super::random_password_token()));
+        assert!(!verify_password(
+            "invalid-phc-hash",
+            &super::random_password_token()
+        ));
     }
 
     #[test]
@@ -611,6 +619,25 @@ mod tests {
             "http://localhost:8080",
             false
         ));
+
+        for base in [
+            "http://fiestaaa.app",
+            "http://localhost.example",
+            "http://localhost@other.example",
+            "invalid",
+            "https://localhost",
+        ] {
+            let secure = should_secure_cookie(&plain_req, base, false);
+            assert_eq!(build_session_cookie("session", secure).secure(), Some(true));
+            assert_eq!(build_cleared_session_cookie(secure).secure(), Some(true));
+        }
+        for base in ["http://127.0.0.1:8080", "http://[::1]:8080"] {
+            assert!(!should_secure_cookie(&plain_req, base, false));
+        }
+        let https_req = TestRequest::default()
+            .uri("https://localhost/")
+            .to_http_request();
+        assert!(should_secure_cookie(&https_req, "http://localhost", false));
 
         let forwarded_req = TestRequest::default()
             .insert_header(("X-Forwarded-Proto", "https"))

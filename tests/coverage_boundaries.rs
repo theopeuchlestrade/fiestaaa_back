@@ -19,7 +19,8 @@ use std::error::Error;
 use uuid::Uuid;
 
 const SECRET: &str = "coverage-fixture-secret";
-static PASSWORD_HASH: Lazy<String> = Lazy::new(|| hash_password("CoverageFixture1!").unwrap());
+static PASSWORD_HASH: Lazy<String> =
+    Lazy::new(|| hash_password(common::fixture_password()).unwrap());
 struct User {
     id: i64,
     public_id: Uuid,
@@ -100,7 +101,7 @@ async fn recovery_generic_validation_and_suspended_rollback_preserve_private_sta
         .await?;
     assert_eq!(count, 0);
     for payload in [
-        json!({"token":"short","password":"CoverageFixture1!"}),
+        json!({"token":"short","password":common::fixture_password()}),
         json!({"token":"a".repeat(64),"password":"weak"}),
         json!({"token":"a".repeat(64),"password":"A1!".repeat(400)}),
     ] {
@@ -133,7 +134,7 @@ async fn recovery_generic_validation_and_suspended_rollback_preserve_private_sta
             .bind(qa.id)
             .fetch_one(&pool)
             .await?;
-    assert!(auth::verify_password(&hash, "CoverageFixture1!"));
+    assert!(auth::verify_password(&hash, common::fixture_password()));
     assert_eq!(version, 0);
     Ok(())
 }

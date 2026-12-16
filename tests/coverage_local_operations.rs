@@ -26,6 +26,7 @@ async fn row(pool: &PgPool, email: &str) -> (i64, String, String) {
 #[actix_web::test]
 async fn local_user_command_normalizes_hashes_updates_and_rejects_invalid_handles()
 -> Result<(), Box<dyn Error>> {
+    let changed_password = &format!("Reset2!{}", uuid::Uuid::new_v4());
     let pool = common::obtain_pool()
         .await
         .expect("isolated database required");
@@ -45,7 +46,7 @@ async fn local_user_command_normalizes_hashes_updates_and_rejects_invalid_handle
         "--email",
         " QA@example.invalid ",
         "--password",
-        "LocalFixture1!",
+        common::fixture_password(),
         "--handle",
         "Local.QA",
     ]);
@@ -56,26 +57,26 @@ async fn local_user_command_normalizes_hashes_updates_and_rejects_invalid_handle
     );
     let (id, handle, hash) = row(&pool, "qa@example.invalid").await;
     assert_eq!(handle, "local.qa");
-    assert!(auth::verify_password(&hash, "LocalFixture1!"));
-    assert_ne!(hash, "LocalFixture1!");
+    assert!(auth::verify_password(&hash, common::fixture_password()));
+    assert_ne!(hash, common::fixture_password());
     let output = run_cli(&[
         "--email",
         "qa@example.invalid",
         "--password",
-        "ChangedFixture2!",
+        changed_password,
     ]);
     assert!(output.status.success());
     let (same_id, same_handle, changed) = row(&pool, "qa@example.invalid").await;
     assert_eq!(same_id, id);
     assert_eq!(same_handle, handle);
-    assert!(auth::verify_password(&changed, "ChangedFixture2!"));
-    assert!(!auth::verify_password(&changed, "LocalFixture1!"));
+    assert!(auth::verify_password(&changed, changed_password));
+    assert!(!auth::verify_password(&changed, common::fixture_password()));
     assert_eq!(
         run_cli(&[
             "--email",
             "other@example.invalid",
             "--password",
-            "LocalFixture1!",
+            common::fixture_password(),
             "--handle",
             "bad handle!"
         ])
@@ -88,7 +89,7 @@ async fn local_user_command_normalizes_hashes_updates_and_rejects_invalid_handle
             "--email",
             "other@example.invalid",
             "--password",
-            "LocalFixture1!",
+            common::fixture_password(),
             "--handle",
             "local.qa"
         ])
@@ -101,7 +102,7 @@ async fn local_user_command_normalizes_hashes_updates_and_rejects_invalid_handle
             "--email",
             "generated@example.invalid",
             "--password",
-            "LocalFixture1!"
+            common::fixture_password()
         ])
         .status
         .success()
@@ -123,7 +124,7 @@ async fn manual_retention_moves_only_expired_events_to_trash_idempotently()
             "--email",
             "retention@example.invalid",
             "--password",
-            "LocalFixture1!",
+            common::fixture_password(),
             "--handle",
             "retentionqa"
         ])

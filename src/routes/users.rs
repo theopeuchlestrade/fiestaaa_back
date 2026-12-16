@@ -62,15 +62,12 @@ fn avatar_storage_path(
 ) -> Option<std::path::PathBuf> {
     let base = avatar_base_url.trim_end_matches('/');
     let filename = avatar_url.strip_prefix(base)?.strip_prefix('/')?;
-    if filename.is_empty()
-        || filename.contains('/')
-        || filename.contains('\\')
-        || filename.contains("..")
-    {
+    let id = Uuid::parse_str(filename.strip_suffix(".jpg")?).ok()?;
+    let canonical = format!("{id}.jpg");
+    if id.get_version_num() != 4 || filename != canonical {
         return None;
     }
-
-    Some(std::path::Path::new(avatar_upload_dir).join(filename))
+    Some(std::path::Path::new(avatar_upload_dir).join(canonical))
 }
 
 pub(crate) async fn cleanup_avatar_file(state: &AppState, avatar_url: Option<&str>) {
@@ -521,14 +518,29 @@ mod tests {
         let path = avatar_storage_path(
             "/tmp/uploads/avatars",
             "https://api.fiestaaa.app/media/avatars",
-            "https://api.fiestaaa.app/media/avatars/avatar.jpg",
+            "https://api.fiestaaa.app/media/avatars/57192c40-d288-4c65-831a-56aa510a1f33.jpg",
         );
 
-        assert_eq!(path, Some(PathBuf::from("/tmp/uploads/avatars/avatar.jpg")));
+        assert_eq!(
+            path,
+            Some(PathBuf::from(
+                "/tmp/uploads/avatars/57192c40-d288-4c65-831a-56aa510a1f33.jpg"
+            ))
+        );
     }
 
     #[test]
     fn avatar_storage_path_rejects_nested_or_external_paths() {
+        for name in [
+            "avatar.jpg",
+            "57192c40d2884c65831a56aa510a1f33.jpg",
+            "57192c40-d288-4c65-831a-56aa510a1f33.png",
+        ] {
+            assert!(
+                avatar_storage_path("/tmp/uploads", "/avatars", &format!("/avatars/{name}"))
+                    .is_none()
+            );
+        }
         assert!(
             avatar_storage_path(
                 "/tmp/uploads/avatars",
@@ -541,7 +553,7 @@ mod tests {
             avatar_storage_path(
                 "/tmp/uploads/avatars",
                 "https://api.fiestaaa.app/media/avatars",
-                "https://other.example/media/avatars/avatar.jpg",
+                "https://other.example/media/avatars/57192c40-d288-4c65-831a-56aa510a1f33.jpg",
             )
             .is_none()
         );
