@@ -281,6 +281,63 @@ async fn block_cancels_friendship_and_denies_both_directions_and_private_reports
     assert!(!response.status().is_success());
 }
 #[actix_web::test]
+async fn blocked_user_cannot_flip_declined_invitation_to_accepted() {
+    let Some(pool) = common::obtain_pool().await else {
+        return;
+    };
+    let _lock = common::DB_LOCK.lock().await;
+    common::reset_tables(&pool, &["users"]).await.unwrap();
+    let (a, _, ta) = seed(&pool, "owner@example.test", "block_owner").await;
+    let (b, pb, tb) = seed(&pool, "guest@example.test", "block_guest").await;
+    let event: i64 = sqlx::query_scalar("INSERT INTO events(name_event,description,owner_user_id,date_event,start_time,address_ciphertext) VALUES('Guard test','test',$1,CURRENT_DATE + 1,'12:00',fiestaaa_encrypt_text('test')) RETURNING event_id").bind(a).fetch_one(&pool).await.unwrap();
+    // Surviving 'Declined' invitation: block_cleanup only removes 'Waiting' rows.
+    sqlx::query("INSERT INTO invitations(event_id,user_id,status) VALUES($1,$2,'Declined')")
+        .bind(event)
+        .bind(b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = test::init_service(
+        App::new()
+            .app_data(common::build_state(pool.clone(), "test-secret", &[]))
+            .configure(routes::configure),
+    )
+    .await;
+    let response = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/me/blocks")
+            .insert_header(("Authorization", format!("Bearer {ta}")))
+            .set_json(json!({"public_id":pb}))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // The blocked user tries to flip the surviving 'Declined' invitation to
+    // 'Accepted' through the respond endpoint. The guard trigger must reject it.
+    let response = test::call_service(
+        &app,
+        test::TestRequest::patch()
+            .uri(&format!("/my/invitations/{event}"))
+            .insert_header(("Authorization", format!("Bearer {tb}")))
+            .set_json(json!({"status":"Accepted"}))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body: serde_json::Value = test::read_body_json(response).await;
+    assert_eq!(body["error"], "contact_unavailable");
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM invitations WHERE event_id=$1 AND user_id=$2",
+    )
+    .bind(event)
+    .bind(b)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "Declined", "Invitation must remain Declined after the rejected flip");
+}
+#[actix_web::test]
 async fn apple_deletion_queues_revocation_without_network_dependency() {
     let Some(pool) = common::obtain_pool().await else {
         return;
