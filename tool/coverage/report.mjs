@@ -81,10 +81,43 @@ export function classify(path, policy) {
   if (unsupported) return { status:'unmeasured',reason:unsupported.reason };
   return { status:'eligible' };
 }
+export function unquoteGitPath(raw) {
+  if (!raw.startsWith('"')) return raw;
+  if (!raw.endsWith('"') || raw.length < 2) throw new Error('Unterminated git-quoted path');
+  const body = raw.slice(1, -1);
+  const bytes = [];
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] !== '\\') {
+      const code = body.codePointAt(i);
+      if (code > 0xffff) i++;
+      const encoded = new TextEncoder().encode(String.fromCodePoint(code));
+      for (const b of encoded) bytes.push(b);
+      continue;
+    }
+    const next = body[++i];
+    if (next === undefined) throw new Error('Truncated escape in git-quoted path');
+    if (next >= '0' && next <= '7') {
+      const octal = body.slice(i, i + 3);
+      if (!/^[0-7]{3}$/.test(octal)) throw new Error('Invalid octal escape in git-quoted path');
+      bytes.push(parseInt(octal, 8));
+      i += 2;
+    } else {
+      const map = { n: 0x0a, t: 0x09, r: 0x0d, b: 0x08, f: 0x0c, v: 0x0b, a: 0x07, '\\': 0x5c, '"': 0x22 };
+      if (!(next in map)) throw new Error(`Unknown escape \\${next} in git-quoted path`);
+      bytes.push(map[next]);
+    }
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes));
+}
 export function parseDiff(text) {
   const changed = new Map(); let path; let next;
   for (const line of text.split('\n')) {
     if (line.startsWith('+++ b/')) { path=line.slice(6); changed.set(path,new Set()); }
+    else if (line.startsWith('+++ "b/')) {
+      const unquoted = unquoteGitPath(line.slice(4));
+      path = unquoted.startsWith('b/') ? unquoted.slice(2) : unquoted;
+      changed.set(path,new Set());
+    }
     else if (line.startsWith('+++ /dev/null')) path=undefined;
     else if (line.startsWith('@@')) {
       const match=/\+(\d+)(?:,(\d+))? @@/.exec(line); if (!match) throw new Error('Invalid diff hunk'); next=Number(match[1]);

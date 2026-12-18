@@ -693,6 +693,9 @@ pub async fn update_carpool(
         }
         Err(_) => return server_error(),
     };
+    if let Err(resp) = ensure_event_member(&req, state.get_ref(), current.event_id).await {
+        return resp;
+    }
     if let Err(resp) = ensure_event_writable(&state.db, current.event_id).await {
         return resp;
     }
@@ -818,6 +821,9 @@ pub async fn delete_carpool(
     };
 
     if let Err(resp) = ensure_carpool_driver(&req, state.get_ref(), *carpool_id).await {
+        return resp;
+    }
+    if let Err(resp) = ensure_event_member(&req, state.get_ref(), current.event_id).await {
         return resp;
     }
     if let Err(resp) = ensure_event_writable(&state.db, current.event_id).await {

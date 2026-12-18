@@ -86,12 +86,12 @@ pub async fn register_device(
          )
          VALUES ($1, fiestaaa_encrypt_text($2), fiestaaa_lookup_text($2), $3, $4, $5, NOW(), NOW(), NULL)
          ON CONFLICT (fcm_token_lookup_hash)
-         DO UPDATE SET user_id = EXCLUDED.user_id,
-                       platform = EXCLUDED.platform,
+         DO UPDATE SET platform = EXCLUDED.platform,
                        locale = EXCLUDED.locale,
                        app_version = EXCLUDED.app_version,
                        last_seen = NOW(),
-                       disabled_at = NULL",
+                       disabled_at = NULL
+         WHERE user_devices.user_id = EXCLUDED.user_id",
     )
     .bind(user_id)
     .bind(token)
@@ -102,6 +102,12 @@ pub async fn register_device(
     .await;
 
     match res {
+        Ok(result) if result.rows_affected() == 0 => {
+            HttpResponse::Forbidden().json(ErrorResponse {
+                error: "token_belongs_to_another_user".into(),
+                details: None,
+            })
+        }
         Ok(_) => HttpResponse::Ok().json(StatusResponse {
             status: "saved".into(),
         }),
@@ -215,12 +221,12 @@ pub async fn refresh_device(
          )
          VALUES ($1, fiestaaa_encrypt_text($2), fiestaaa_lookup_text($2), $3, $4, $5, NOW(), NOW(), NULL)
          ON CONFLICT (fcm_token_lookup_hash)
-         DO UPDATE SET user_id = EXCLUDED.user_id,
-                       platform = EXCLUDED.platform,
+         DO UPDATE SET platform = EXCLUDED.platform,
                        locale = EXCLUDED.locale,
                        app_version = EXCLUDED.app_version,
                        last_seen = NOW(),
-                       disabled_at = NULL",
+                       disabled_at = NULL
+         WHERE user_devices.user_id = EXCLUDED.user_id",
     )
     .bind(user_id)
     .bind(new_token)
@@ -231,12 +237,19 @@ pub async fn refresh_device(
     .await;
 
     let res = match res {
+        Ok(result) if result.rows_affected() == 0 => {
+            let _ = tx.rollback().await;
+            return HttpResponse::Forbidden().json(ErrorResponse {
+                error: "token_belongs_to_another_user".into(),
+                details: None,
+            });
+        }
         Ok(_) => tx.commit().await,
-        Err(err) => {
+        Err(_) => {
             let _ = tx.rollback().await;
             return HttpResponse::InternalServerError().json(ErrorResponse {
                 error: "db_error".into(),
-                details: Some(err.to_string()),
+                details: None,
             });
         }
     };

@@ -658,12 +658,8 @@ pub async fn register(
         }
         let verification_link = build_email_verification_link(&state.app_base_url, &pending_token);
         return match send_verification_email(state.get_ref(), &email, &verification_link).await {
-            Ok(email_sent) => HttpResponse::Created().json(StatusResponse {
-                status: if email_sent {
-                    "verification_email_sent".into()
-                } else {
-                    "verification_pending".into()
-                },
+            Ok(_) => HttpResponse::Created().json(StatusResponse {
+                status: "verification_pending".into(),
             }),
             Err(resp) => resp,
         };
@@ -724,12 +720,8 @@ pub async fn register(
             let verification_link =
                 build_email_verification_link(&state.app_base_url, &verification_token);
             match send_verification_email(state.get_ref(), &email, &verification_link).await {
-                Ok(email_sent) => HttpResponse::Created().json(StatusResponse {
-                    status: if email_sent {
-                        "verification_email_sent".into()
-                    } else {
-                        "verification_pending".into()
-                    },
+                Ok(_) => HttpResponse::Created().json(StatusResponse {
+                    status: "verification_pending".into(),
                 }),
                 Err(resp) => resp,
             }
