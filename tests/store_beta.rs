@@ -327,15 +327,17 @@ async fn blocked_user_cannot_flip_declined_invitation_to_accepted() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let body: serde_json::Value = test::read_body_json(response).await;
     assert_eq!(body["error"], "contact_unavailable");
-    let status: String = sqlx::query_scalar(
-        "SELECT status FROM invitations WHERE event_id=$1 AND user_id=$2",
-    )
-    .bind(event)
-    .bind(b)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(status, "Declined", "Invitation must remain Declined after the rejected flip");
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM invitations WHERE event_id=$1 AND user_id=$2")
+            .bind(event)
+            .bind(b)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        status, "Declined",
+        "Invitation must remain Declined after the rejected flip"
+    );
 }
 #[actix_web::test]
 async fn apple_deletion_queues_revocation_without_network_dependency() {
