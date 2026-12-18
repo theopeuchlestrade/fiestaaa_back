@@ -1956,3 +1956,109 @@ async fn list_carpools_preserves_user_priority_with_sort() -> Result<(), Box<dyn
 
     Ok(())
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Test: removed member cannot update or delete their carpool
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn removed_member_cannot_update_or_delete_carpool() -> Result<(), Box<dyn Error>> {
+    let Some(pool) = obtain_pool().await else {
+        eprintln!("Skipping carpools tests: FIESTAAA_SKIP_DB_TESTS=1");
+        return Ok(());
+    };
+    let _guard = DB_LOCK.lock().await;
+    reset_tables(
+        &pool,
+        &[
+            "events",
+            "users",
+            "carpools",
+            "carpool_passengers",
+            "invitations",
+        ],
+    )
+    .await?;
+
+    let secret = "secret";
+    let owner_email = "owner@example.com";
+    let driver_email = "driver@example.com";
+
+    seed_user(&pool, owner_email).await?;
+    let driver_id = seed_user(&pool, driver_email).await?;
+    let event_id = seed_event(&pool, owner_email).await?;
+    accept_invitation(&pool, event_id, driver_id).await?;
+
+    let state = build_state(pool.clone(), secret, &[]);
+    let app = test::init_service(App::new().app_data(state).configure(routes::configure)).await;
+
+    let driver_token = make_token(secret, driver_email).expect("token");
+
+    // Driver creates a carpool while still a member.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri(&format!("/events/{}/carpools", event_id))
+            .insert_header(("Authorization", format!("Bearer {}", driver_token)))
+            .set_json(&CarpoolPayload {
+                origin: "Paris".to_string(),
+                origin_latitude: None,
+                origin_longitude: None,
+                depart_at: future_departure(),
+                seats_total: 3,
+                notes: None,
+            })
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let carpool: CarpoolView = test::read_body_json(resp).await;
+
+    // Owner removes the driver from the event (invitation revoked).
+    sqlx::query("UPDATE invitations SET status='Declined' WHERE event_id=$1 AND user_id=$2")
+        .bind(event_id)
+        .bind(driver_id)
+        .execute(&pool)
+        .await?;
+
+    // Driver tries to update the carpool — must be forbidden (no longer a member).
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::patch()
+            .uri(&format!("/carpools/{}", carpool.carpool_id))
+            .insert_header(("Authorization", format!("Bearer {}", driver_token)))
+            .set_json(&CarpoolPatchPayload {
+                origin: Some("Lyon".to_string()),
+                origin_latitude: None,
+                origin_longitude: None,
+                depart_at: None,
+                seats_total: None,
+                notes: None,
+            })
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    // Driver tries to delete the carpool — must also be forbidden.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::delete()
+            .uri(&format!("/carpools/{}", carpool.carpool_id))
+            .insert_header(("Authorization", format!("Bearer {}", driver_token)))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    // The carpool must still exist with its original origin.
+    let origin: String = sqlx::query_scalar(
+        "SELECT fiestaaa_decrypt_text(origin_ciphertext) FROM carpools WHERE carpool_id=$1",
+    )
+    .bind(carpool.carpool_id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(origin, "Paris");
+
+    Ok(())
+}

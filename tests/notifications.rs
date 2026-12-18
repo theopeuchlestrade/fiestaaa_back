@@ -428,3 +428,96 @@ async fn invitation_delivery_diagnostics_distinguish_no_device_retry_and_provide
     server.stop().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn cross_user_device_token_takeover_is_rejected() -> Result<(), Box<dyn Error>> {
+    let Some(pool) = obtain_pool().await else {
+        eprintln!("Skipping notifications tests: FIESTAAA_SKIP_DB_TESTS=1");
+        return Ok(());
+    };
+    let _guard = DB_LOCK.lock().await;
+    reset_tables(&pool, &["user_devices", "users"]).await?;
+
+    let secret = "secret";
+    let victim_id = seed_user(&pool, "victim@example.com", "victim_handle").await?;
+    seed_user(&pool, "attacker@example.com", "attacker_handle").await?;
+    let state = build_state(pool.clone(), secret, &[]);
+    let app = test::init_service(App::new().app_data(state).configure(routes::configure)).await;
+
+    let victim_token = make_token(secret, "victim@example.com", "victim_handle").expect("token");
+    let attacker_token =
+        make_token(secret, "attacker@example.com", "attacker_handle").expect("token");
+
+    // Victim registers a device token.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/me/devices")
+            .insert_header(("Authorization", format!("Bearer {}", victim_token)))
+            .set_json(&DeviceRegisterPayload {
+                token: "shared-token".into(),
+                platform: "web".into(),
+                locale: None,
+                app_version: None,
+            })
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Attacker tries to register the same token — must be rejected without
+    // reassigning ownership.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/me/devices")
+            .insert_header((
+                "Authorization",
+                format!("Bearer {}", attacker_token.clone()),
+            ))
+            .set_json(&DeviceRegisterPayload {
+                token: "shared-token".into(),
+                platform: "android".into(),
+                locale: None,
+                app_version: None,
+            })
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(
+        body.get("error").and_then(Value::as_str),
+        Some("token_belongs_to_another_user")
+    );
+
+    // Ownership must be unchanged.
+    let owner: i64 = sqlx::query_scalar(
+        "SELECT user_id FROM user_devices
+         WHERE fiestaaa_lookup_matches(fcm_token_lookup_hash, $1)",
+    )
+    .bind("shared-token")
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(owner, victim_id);
+
+    // Same rejection via the refresh endpoint.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/me/devices/refresh")
+            .insert_header(("Authorization", format!("Bearer {}", attacker_token)))
+            .set_json(&DeviceRefreshPayload {
+                old_token: String::new(),
+                new_token: "shared-token".into(),
+                platform: None,
+                locale: None,
+                app_version: None,
+            })
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    Ok(())
+}

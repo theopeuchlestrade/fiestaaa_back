@@ -187,6 +187,7 @@ impl NotificationOutboxWorker {
         let allowed = sqlx::query_scalar::<_, bool>("SELECT CASE
           WHEN $2->>'type' IN ('friend_request','friend_response') THEN EXISTS(SELECT 1 FROM friend_requests f WHERE f.id=($2->>'request_id')::bigint AND NOT fiestaaa_contact_blocked(f.sender_id,f.receiver_id))
           WHEN $2->>'type'='invite_received' THEN EXISTS(SELECT 1 FROM events e JOIN invitations i ON i.event_id=e.event_id WHERE e.event_id=($2->>'event_id')::bigint AND i.user_id=$1 AND i.status<>'Expired' AND NOT fiestaaa_contact_blocked(e.owner_user_id,$1))
+          WHEN $2->>'type'='invite_response' THEN EXISTS(SELECT 1 FROM events e WHERE e.event_id=($2->>'event_id')::bigint AND e.owner_user_id=$1 AND NOT EXISTS(SELECT 1 FROM users u WHERE fiestaaa_email_matches(u.email_lookup_hash,$2->>'user_email') AND fiestaaa_contact_blocked($1,u.id)))
           WHEN $2->>'type'='poll_created' THEN EXISTS(SELECT 1 FROM event_polls p JOIN invitations i ON i.event_id=p.event_id WHERE p.poll_id=($2->>'poll_id')::bigint AND p.event_id=($2->>'event_id')::bigint AND i.user_id=$1 AND i.status='Accepted' AND p.created_by<>$1)
           ELSE TRUE END").bind(row.user_id).bind(&row.data).fetch_one(&self.db).await;
         match allowed {

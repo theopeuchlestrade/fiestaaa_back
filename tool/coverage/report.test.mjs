@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync,mkdirSync,writeFileSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {parseLcov,buildReport,patchCoverage,parseDiff,badge,markdown,html,glob,sourcePath,validatePolicy} from './report.mjs';
+import {parseLcov,buildReport,patchCoverage,parseDiff,unquoteGitPath,badge,markdown,html,glob,sourcePath,validatePolicy} from './report.mjs';
 import {publish,publicationAllowed} from './publish.mjs';
 const root='/fixture';
 const sha='a'.repeat(40);
@@ -102,4 +102,17 @@ test('nonzero summaries without executable mappings cannot pass or make a patch 
 });
 test('non-finite thresholds fail policy validation',()=>{
  for(const floor of [NaN,Infinity,-Infinity])assert.throws(()=>validatePolicy({...policy,floor}),/Invalid threshold/);
+});
+test('git-quoted paths are unquoted so they cannot bypass the patch gate',()=>{
+ assert.equal(unquoteGitPath('lib/a.dart'),'lib/a.dart');
+ assert.equal(unquoteGitPath('"lib/with space.dart"'),'lib/with space.dart');
+ assert.equal(unquoteGitPath('"lib/with\\"quote.dart"'),'lib/with"quote.dart');
+ assert.equal(unquoteGitPath('"lib/with\\\\backslash.dart"'),'lib/with\\backslash.dart');
+ assert.equal(unquoteGitPath('"lib/\\303\\251.dart"'),'lib/\u00e9.dart');
+ assert.throws(()=>unquoteGitPath('"unterminated'),/Unterminated/);
+ assert.throws(()=>unquoteGitPath('"bad\\8escape"'),/Unknown escape/);
+ const diff='diff --git "a/lib/with space.dart" "b/lib/with space.dart"\n--- "a/lib/with space.dart"\n+++ "b/lib/with space.dart"\n@@ -0,0 +1 @@\n+new\n';
+ const changed=parseDiff(diff);
+ assert.deepEqual([...changed.keys()],['lib/with space.dart']);
+ assert.deepEqual([...changed.get('lib/with space.dart')],[1]);
 });

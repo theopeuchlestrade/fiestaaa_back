@@ -7,8 +7,9 @@ ignore = [
   "RUSTSEC-2023-0071",
 
   # RUSTSEC-2026-0097 applies to applications using a custom logger together
-  # with `rand::rng()`. This backend does not call `rand::rng()`; the crates
-  # are transitive dependencies of SQLx/Actix/Reqwest. Revisit when upstream
-  # releases fixed versions.
+  # with `rand::rng()`. This backend calls `rand::rng()` in production
+  # (src/handles.rs, handle generation) with env_logger installed, so the
+  # advisory is applicable. Suppressed only because no fixed upstream release
+  # is available yet; revisit as soon as one ships.
   "RUSTSEC-2026-0097",
 ]
