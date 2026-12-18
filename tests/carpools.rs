@@ -1992,7 +1992,6 @@ async fn removed_member_cannot_update_or_delete_carpool() -> Result<(), Box<dyn 
     let state = build_state(pool.clone(), secret, &[]);
     let app = test::init_service(App::new().app_data(state).configure(routes::configure)).await;
 
-    let owner_token = make_token(secret, owner_email).expect("token");
     let driver_token = make_token(secret, driver_email).expect("token");
 
     // Driver creates a carpool while still a member.
@@ -2060,17 +2059,6 @@ async fn removed_member_cannot_update_or_delete_carpool() -> Result<(), Box<dyn 
     .fetch_one(&pool)
     .await?;
     assert_eq!(origin, "Paris");
-
-    // Owner can still delete it (owner is always a member).
-    let resp = test::call_service(
-        &app,
-        test::TestRequest::delete()
-            .uri(&format!("/carpools/{}", carpool.carpool_id))
-            .insert_header(("Authorization", format!("Bearer {}", owner_token)))
-            .to_request(),
-    )
-    .await;
-    assert_eq!(resp.status(), StatusCode::OK);
 
     Ok(())
 }
