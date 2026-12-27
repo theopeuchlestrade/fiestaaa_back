@@ -93,8 +93,66 @@ fn notification_kind(data: &Value) -> &'static str {
     }
 }
 
+/// Kind of a device identifier stored in `user_devices`.
+///
+/// `Token` is a classic FCM registration token, `Fid` a Firebase Installation
+/// ID used for direct-send. The FCM v1 send API addresses them with the
+/// matching message field (`token` vs `fid`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceTokenKind {
+    Token,
+    Fid,
+}
+
+impl DeviceTokenKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Token => "token",
+            Self::Fid => "fid",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Self {
+        match raw {
+            "fid" => Self::Fid,
+            _ => Self::Token,
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_lowercase().as_str() {
+            "token" => Some(Self::Token),
+            "fid" => Some(Self::Fid),
+            _ => None,
+        }
+    }
+}
+
+/// A device identifier together with its kind, as stored in `user_devices`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceToken {
+    pub value: String,
+    pub kind: DeviceTokenKind,
+}
+
+impl DeviceToken {
+    pub fn fcm(value: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            kind: DeviceTokenKind::Token,
+        }
+    }
+
+    pub fn fid(value: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            kind: DeviceTokenKind::Fid,
+        }
+    }
+}
+
 pub struct NotificationTarget {
-    pub tokens: Vec<String>,
+    pub tokens: Vec<DeviceToken>,
     pub dedup_key: Option<String>,
     pub dedup_ttl: Option<u64>,
 }
@@ -512,7 +570,7 @@ impl NotificationService {
     async fn send_v1(
         &self,
         ctx: &FcmV1Context<'_>,
-        token: &str,
+        token: &DeviceToken,
         message: &NotificationMessage<'_>,
     ) -> DeliveryOutcome {
         let url = format!(
@@ -575,7 +633,7 @@ impl NotificationService {
                  SET disabled_at = NOW()
                  WHERE fiestaaa_lookup_matches(fcm_token_lookup_hash, $1)",
             )
-            .bind(token)
+            .bind(&token.value)
             .execute(ctx.db)
             .await;
             return DeliveryOutcome::InvalidDevice;
@@ -630,9 +688,10 @@ fn data_to_string_map(data: &Value) -> HashMap<String, String> {
     }
 }
 
-fn legacy_payload(tokens: &[String], message: &NotificationMessage<'_>) -> Value {
+fn legacy_payload(tokens: &[DeviceToken], message: &NotificationMessage<'_>) -> Value {
+    let registration_ids: Vec<&str> = tokens.iter().map(|t| t.value.as_str()).collect();
     serde_json::json!({
-        "registration_ids": tokens,
+        "registration_ids": registration_ids,
         "notification": {
             "title": message.title,
             "body": message.body,
@@ -643,39 +702,46 @@ fn legacy_payload(tokens: &[String], message: &NotificationMessage<'_>) -> Value
     })
 }
 
-fn fcm_v1_payload(token: &str, message: &NotificationMessage<'_>) -> Value {
-    serde_json::json!({
-        "message": {
-            "token": token,
+fn fcm_v1_payload(token: &DeviceToken, message: &NotificationMessage<'_>) -> Value {
+    let mut body = serde_json::json!({
+        "notification": {
+            "title": message.title,
+            "body": message.body
+        },
+        "data": data_to_string_map(&message.data),
+        "android": {
+            "priority": "HIGH",
             "notification": {
-                "title": message.title,
-                "body": message.body
+                "channel_id": "fiestaaa_fcm",
+                "sound": "default"
+            }
+        },
+        "apns": {
+            "headers": {
+                "apns-priority": "10",
+                "apns-push-type": "alert"
             },
-            "data": data_to_string_map(&message.data),
-            "android": {
-                "priority": "HIGH",
-                "notification": {
-                    "channel_id": "fiestaaa_fcm",
+            "payload": {
+                "aps": {
+                    "alert": {
+                        "title": message.title,
+                        "body": message.body
+                    },
                     "sound": "default"
-                }
-            },
-            "apns": {
-                "headers": {
-                    "apns-priority": "10",
-                    "apns-push-type": "alert"
-                },
-                "payload": {
-                    "aps": {
-                        "alert": {
-                            "title": message.title,
-                            "body": message.body
-                        },
-                        "sound": "default"
-                    }
                 }
             }
         }
-    })
+    });
+    // Address the message with the field matching the identifier kind:
+    // classic FCM registration tokens use "token", Firebase Installation
+    // IDs use "fid" (direct-send).
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert(
+            token.kind.as_str().to_string(),
+            Value::String(token.value.clone()),
+        );
+    }
+    serde_json::json!({ "message": body })
 }
 
 #[derive(Debug, Deserialize)]
@@ -692,7 +758,7 @@ struct FcmResult {
 
 async fn handle_invalid_tokens(
     db: &Pool<Postgres>,
-    sent_tokens: &[String],
+    sent_tokens: &[DeviceToken],
     response: &FcmResponse,
 ) -> Result<(), sqlx::Error> {
     if let Some(results) = response.results.as_ref() {
@@ -707,7 +773,7 @@ async fn handle_invalid_tokens(
                 "NotRegistered" | "InvalidRegistration" | "MissingRegistration"
             ) && let Some(tok) = sent_tokens.get(idx)
             {
-                invalid.push(tok.clone());
+                invalid.push(tok.value.clone());
             }
         }
 
@@ -742,13 +808,13 @@ pub async fn find_user_id_by_email(
 pub async fn tokens_by_user_ids(
     db: &Pool<Postgres>,
     user_ids: &[i64],
-) -> Result<HashMap<i64, Vec<String>>, sqlx::Error> {
+) -> Result<HashMap<i64, Vec<DeviceToken>>, sqlx::Error> {
     if user_ids.is_empty() {
         return Ok(HashMap::new());
     }
 
     let rows = sqlx::query(
-        "SELECT user_id, fiestaaa_decrypt_text(fcm_token_ciphertext) AS fcm_token
+        "SELECT user_id, fiestaaa_decrypt_text(fcm_token_ciphertext) AS fcm_token, token_kind
          FROM user_devices
          WHERE disabled_at IS NULL AND user_id = ANY($1)",
     )
@@ -756,11 +822,15 @@ pub async fn tokens_by_user_ids(
     .fetch_all(db)
     .await?;
 
-    let mut map: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut map: HashMap<i64, Vec<DeviceToken>> = HashMap::new();
     for row in rows {
         let user_id: i64 = row.get("user_id");
-        let token: String = row.get("fcm_token");
-        map.entry(user_id).or_default().push(token);
+        let value: String = row.get("fcm_token");
+        let kind: String = row.get("token_kind");
+        map.entry(user_id).or_default().push(DeviceToken {
+            value,
+            kind: DeviceTokenKind::from_db(&kind),
+        });
     }
     Ok(map)
 }
@@ -918,8 +988,13 @@ mod tests {
             }),
         };
 
-        let payload = fcm_v1_payload("device-token", &message);
+        let payload = fcm_v1_payload(&DeviceToken::fcm("device-token"), &message);
 
+        assert_eq!(
+            payload.pointer("/message/token").and_then(Value::as_str),
+            Some("device-token")
+        );
+        assert_eq!(payload.pointer("/message/fid"), None);
         assert_eq!(
             payload
                 .pointer("/message/apns/headers/apns-push-type")
@@ -953,16 +1028,39 @@ mod tests {
     }
 
     #[test]
+    fn fcm_v1_payload_addresses_fids_with_the_fid_field() {
+        let message = NotificationMessage {
+            title: "Titre",
+            body: "Corps",
+            data: json!({ "type": "event_updated" }),
+        };
+
+        let payload = fcm_v1_payload(&DeviceToken::fid("installation-id"), &message);
+
+        assert_eq!(
+            payload.pointer("/message/fid").and_then(Value::as_str),
+            Some("installation-id")
+        );
+        assert_eq!(payload.pointer("/message/token"), None);
+    }
+
+    #[test]
     fn legacy_payload_sets_default_notification_sound() {
         let message = NotificationMessage {
             title: "Titre",
             body: "Corps",
             data: json!({ "type": "friend_request" }),
         };
-        let tokens = vec!["token-1".to_string()];
+        let tokens = vec![DeviceToken::fcm("token-1")];
 
         let payload = legacy_payload(&tokens, &message);
 
+        assert_eq!(
+            payload
+                .pointer("/registration_ids/0")
+                .and_then(Value::as_str),
+            Some("token-1")
+        );
         assert_eq!(
             payload
                 .pointer("/notification/sound")

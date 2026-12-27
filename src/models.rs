@@ -540,8 +540,11 @@ pub struct PaymentProviderPayload {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct DeviceRegisterPayload {
-    /// FCM token returned by firebase_messaging
+    /// Device identifier: FCM registration token or Firebase Installation ID
     pub token: String,
+    /// Identifier kind: "token" (FCM registration token, default) or "fid"
+    /// (Firebase Installation ID for direct-send)
+    pub kind: Option<String>,
     /// Device platform: ios, android, or web
     pub platform: String,
     /// Preferred language (for example: fr-FR)
@@ -554,6 +557,8 @@ pub struct DeviceRegisterPayload {
 pub struct DeviceRefreshPayload {
     pub old_token: String,
     pub new_token: String,
+    /// Identifier kind for new_token: "token" (default) or "fid"
+    pub kind: Option<String>,
     pub platform: Option<String>,
     pub locale: Option<String>,
     pub app_version: Option<String>,

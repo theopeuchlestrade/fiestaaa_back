@@ -6,7 +6,7 @@ use crate::{
         DeviceDeletePayload, DeviceRefreshPayload, DeviceRegisterPayload, ErrorResponse,
         StatusResponse,
     },
-    notifications::find_user_id_by_email,
+    notifications::{DeviceTokenKind, find_user_id_by_email},
     state::AppState,
 };
 
@@ -15,6 +15,15 @@ fn normalize_platform(raw: &str) -> Option<String> {
     match p.as_str() {
         "ios" | "android" | "web" => Some(p),
         _ => None,
+    }
+}
+
+/// Identifier kind sent by the client; absent means a classic FCM
+/// registration token (legacy clients predate the kind field).
+fn normalize_token_kind(raw: Option<&str>) -> Option<DeviceTokenKind> {
+    match raw {
+        None => Some(DeviceTokenKind::Token),
+        Some(raw) => DeviceTokenKind::parse(raw),
     }
 }
 
@@ -72,11 +81,19 @@ pub async fn register_device(
         });
     };
 
+    let Some(token_kind) = normalize_token_kind(payload.kind.as_deref()) else {
+        return HttpResponse::BadRequest().json(ErrorResponse {
+            error: "invalid_token_kind".into(),
+            details: Some("kind doit être token ou fid".into()),
+        });
+    };
+
     let res = sqlx::query(
         "INSERT INTO user_devices (
             user_id,
             fcm_token_ciphertext,
             fcm_token_lookup_hash,
+            token_kind,
             platform,
             locale,
             app_version,
@@ -84,9 +101,10 @@ pub async fn register_device(
             last_seen,
             disabled_at
          )
-         VALUES ($1, fiestaaa_encrypt_text($2), fiestaaa_lookup_text($2), $3, $4, $5, NOW(), NOW(), NULL)
+         VALUES ($1, fiestaaa_encrypt_text($2), fiestaaa_lookup_text($2), $3, $4, $5, $6, NOW(), NOW(), NULL)
          ON CONFLICT (fcm_token_lookup_hash)
-         DO UPDATE SET platform = EXCLUDED.platform,
+         DO UPDATE SET token_kind = EXCLUDED.token_kind,
+                       platform = EXCLUDED.platform,
                        locale = EXCLUDED.locale,
                        app_version = EXCLUDED.app_version,
                        last_seen = NOW(),
@@ -95,6 +113,7 @@ pub async fn register_device(
     )
     .bind(user_id)
     .bind(token)
+    .bind(token_kind.as_str())
     .bind(platform)
     .bind(payload.locale.as_deref())
     .bind(payload.app_version.as_deref())
@@ -150,6 +169,13 @@ pub async fn refresh_device(
             details: Some("new_token requis".into()),
         });
     }
+
+    let Some(token_kind) = normalize_token_kind(payload.kind.as_deref()) else {
+        return HttpResponse::BadRequest().json(ErrorResponse {
+            error: "invalid_token_kind".into(),
+            details: Some("kind doit être token ou fid".into()),
+        });
+    };
 
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
@@ -212,6 +238,7 @@ pub async fn refresh_device(
             user_id,
             fcm_token_ciphertext,
             fcm_token_lookup_hash,
+            token_kind,
             platform,
             locale,
             app_version,
@@ -219,9 +246,10 @@ pub async fn refresh_device(
             last_seen,
             disabled_at
          )
-         VALUES ($1, fiestaaa_encrypt_text($2), fiestaaa_lookup_text($2), $3, $4, $5, NOW(), NOW(), NULL)
+         VALUES ($1, fiestaaa_encrypt_text($2), fiestaaa_lookup_text($2), $3, $4, $5, $6, NOW(), NOW(), NULL)
          ON CONFLICT (fcm_token_lookup_hash)
-         DO UPDATE SET platform = EXCLUDED.platform,
+         DO UPDATE SET token_kind = EXCLUDED.token_kind,
+                       platform = EXCLUDED.platform,
                        locale = EXCLUDED.locale,
                        app_version = EXCLUDED.app_version,
                        last_seen = NOW(),
@@ -230,6 +258,7 @@ pub async fn refresh_device(
     )
     .bind(user_id)
     .bind(new_token)
+    .bind(token_kind.as_str())
     .bind(final_platform)
     .bind(payload.locale.as_deref())
     .bind(payload.app_version.as_deref())
