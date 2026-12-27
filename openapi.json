@@ -5365,6 +5365,13 @@
               "null"
             ]
           },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Identifier kind for new_token: \"token\" (default) or \"fid\""
+          },
           "locale": {
             "type": [
               "string",
@@ -5399,6 +5406,13 @@
             ],
             "description": "Application version for diagnostics"
           },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Identifier kind: \"token\" (FCM registration token, default) or \"fid\"\n(Firebase Installation ID for direct-send)"
+          },
           "locale": {
             "type": [
               "string",
@@ -5412,7 +5426,7 @@
           },
           "token": {
             "type": "string",
-            "description": "FCM token returned by firebase_messaging"
+            "description": "Device identifier: FCM registration token or Firebase Installation ID"
           }
         }
       },
