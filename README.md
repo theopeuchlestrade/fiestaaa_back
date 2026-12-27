@@ -1,15 +1,15 @@
 # Rust lines coverage
 
-Commit: `b5e5ec52b93367e7ce222111964b46c536888b7f` · 2026-12-27T15:21:34.890Z
+Commit: `f3c45c209c4dec2d22c5d5952ea96536bc70c867` · 2026-12-27T23:15:32.975Z
 
 | Measure | Covered / total | Coverage | Enforced / target |
 |---|---:|---:|---:|
-| Raw collector | 10590/13462 | 78.67% | — |
-| Application | 10590/13462 | 78.67% | 75% / 75% |
+| Raw collector | 10664/13540 | 78.76% | — |
+| Application | 10664/13540 | 78.76% | 75% / 75% |
 | authentication-sessions | 1859/2236 | 83.14% | 80% / 80% |
 | permissions-participation | 1538/1868 | 82.33% | 80% / 80% |
 | recovery-deletion | 93/103 | 90.29% | 80% / 80% |
-| notifications-qr | 1297/1557 | 83.30% | 80% / 80% |
+| notifications-qr | 1371/1635 | 83.85% | 80% / 80% |
 
 Patch: **not-requested**.
 
@@ -31,7 +31,7 @@ Result: **passed**.
 - `src/routes/users.rs`: 94 uncovered collector lines (74.18%)
 - `src/routes/events/expenses.rs`: 88 uncovered collector lines (81.67%)
 - `src/routes/events/address.rs`: 72 uncovered collector lines (75.59%)
-- `src/notifications.rs`: 65 uncovered collector lines (90.18%)
+- `src/notifications.rs`: 65 uncovered collector lines (90.96%)
 - `src/main.rs`: 62 uncovered collector lines (0.00%)
 
 ## Eligible sources absent from measurement
@@ -50,4 +50,4 @@ None.
 
 Coverage does not certify native providers, physical devices or store delivery.
 
-[Source CI](https://github.com/theopeuchlestrade/fiestaaa_back/actions/runs/52128708392)
+[Source CI](https://github.com/theopeuchlestrade/fiestaaa_back/actions/runs/52186189553)
