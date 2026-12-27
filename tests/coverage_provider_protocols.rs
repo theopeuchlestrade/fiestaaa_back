@@ -7,7 +7,7 @@ use fiestaaa_back::{
     auth::{hash_password, now_ts},
     models::AppleClaims,
     notifications::{
-        DeliveryOutcome, NotificationMessage, NotificationService, NotificationTarget,
+        DeliveryOutcome, DeviceToken, NotificationMessage, NotificationService, NotificationTarget,
     },
 };
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
@@ -39,7 +39,11 @@ async fn user(pool: &PgPool) -> i64 {
     sqlx::query_scalar("INSERT INTO users(email_ciphertext,email_lookup_hash,password_hash,handle) VALUES(fiestaaa_encrypt_text('provider@example.invalid'),fiestaaa_email_lookup('provider@example.invalid'),$1,'providerqa') RETURNING id").bind(hash_password(common::fixture_password()).unwrap()).fetch_one(pool).await.unwrap()
 }
 async fn device(pool: &PgPool, id: i64, token: &str) {
-    sqlx::query("INSERT INTO user_devices(user_id,fcm_token_ciphertext,fcm_token_lookup_hash,platform) VALUES($1,fiestaaa_encrypt_text($2),fiestaaa_lookup_text($2),'ios')").bind(id).bind(token).execute(pool).await.unwrap();
+    device_with_kind(pool, id, token, "token").await;
+}
+
+async fn device_with_kind(pool: &PgPool, id: i64, token: &str, kind: &str) {
+    sqlx::query("INSERT INTO user_devices(user_id,fcm_token_ciphertext,fcm_token_lookup_hash,platform,token_kind) VALUES($1,fiestaaa_encrypt_text($2),fiestaaa_lookup_text($2),'ios',$3)").bind(id).bind(token).bind(kind).execute(pool).await.unwrap();
 }
 fn signing_key() -> (String, Value) {
     let private = PrivateKey::new(&mut SysRng, 2048).unwrap();
@@ -87,7 +91,7 @@ async fn legacy_push_preserves_http_acknowledgement_and_retires_rejected_tokens(
         data: json!({"type":"event_updated","event_id":1}),
     };
     let target = || NotificationTarget {
-        tokens: vec!["fixture-device".into()],
+        tokens: vec![DeviceToken::fcm("fixture-device")],
         dedup_key: None,
         dedup_ttl: None,
     };
@@ -218,7 +222,7 @@ async fn fcm_v1_uses_local_oauth_and_validates_provider_errors_and_token_retirem
         data: json!({"type":"invite_received","event_id":7}),
     };
     let target = || NotificationTarget {
-        tokens: vec!["fixture-v1-device".into()],
+        tokens: vec![DeviceToken::fcm("fixture-v1-device")],
         dedup_key: None,
         dedup_ttl: None,
     };
@@ -279,6 +283,93 @@ async fn fcm_v1_uses_local_oauth_and_validates_provider_errors_and_token_retirem
             .await,
         DeliveryOutcome::NotConfigured
     );
+    server.stop().await;
+    Ok(())
+}
+
+#[actix_web::test]
+async fn fcm_v1_addresses_fids_with_the_fid_field_and_retires_them() -> Result<(), Box<dyn Error>> {
+    let pool = common::obtain_pool()
+        .await
+        .expect("isolated database required");
+    let _lock = common::DB_LOCK.lock().await;
+    common::reset_tables(&pool, &["users"]).await?;
+    let id = user(&pool).await;
+    device_with_kind(&pool, id, "fixture-fid-device", "fid").await;
+    let server = coverage_http::MockServer::start();
+    server.response(
+        "/oauth-token",
+        200,
+        json!({"access_token":"fixture-access-token","expires_in":3600,"token_type":"Bearer"}),
+    );
+    let (pem, _) = signing_key();
+    let files = FixtureFiles::new();
+    let path = files.0.join("service-account.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(
+            &json!({"type":"service_account","project_id":"fixture-project","private_key_id":"fixture-key","private_key":pem,"client_email":"fixture@example.invalid","client_id":"fixture-client","token_uri":format!("{}/oauth-token",server.base)}),
+        )?,
+    )?;
+    let service = NotificationService::new(
+        None,
+        Some(path.to_string_lossy().into_owned()),
+        None,
+        None,
+        fiestaaa_back::build_http_client("loopback-fixture"),
+        30,
+    )
+    .with_test_endpoints(
+        format!("{}/legacy", server.base),
+        format!("{}/v1", server.base),
+    );
+    let message = NotificationMessage {
+        title: "Fixture",
+        body: "Fictional",
+        data: json!({"type":"invite_received","event_id":7}),
+    };
+    let target = || NotificationTarget {
+        tokens: vec![DeviceToken::fid("fixture-fid-device")],
+        dedup_key: None,
+        dedup_ttl: None,
+    };
+    let url = "/v1/projects/fixture-project/messages:send";
+    server.response(
+        url,
+        200,
+        json!({"name":"projects/fixture-project/messages/fixture"}),
+    );
+    assert_eq!(
+        service
+            .send_to_tokens_diagnosed(&pool, target(), &message)
+            .await,
+        DeliveryOutcome::ProviderAccepted
+    );
+    let calls = server.requests();
+    let body: Value = serde_json::from_slice(&calls.iter().find(|r| r.0 == url).unwrap().1)?;
+    assert_eq!(body["message"]["fid"], "fixture-fid-device");
+    assert!(
+        body["message"].get("token").is_none(),
+        "fid targets must not use the deprecated token field"
+    );
+    assert_eq!(body["message"]["data"]["event_id"], "7");
+    server.response(
+        url,
+        404,
+        json!({"error":{"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}),
+    );
+    assert_eq!(
+        service
+            .send_to_tokens_diagnosed(&pool, target(), &message)
+            .await,
+        DeliveryOutcome::InvalidDevice
+    );
+    let disabled: bool =
+        sqlx::query_scalar("SELECT disabled_at IS NOT NULL FROM user_devices WHERE user_id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await?;
+    assert!(disabled, "unregistered FIDs are retired like tokens");
     server.stop().await;
     Ok(())
 }

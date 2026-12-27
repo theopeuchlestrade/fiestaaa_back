@@ -61,6 +61,7 @@ async fn device_registration_refresh_and_delete_flow() -> Result<(), Box<dyn Err
             .uri("/me/devices")
             .insert_header(("Authorization", format!("Bearer {}", token.clone())))
             .set_json(&DeviceRegisterPayload {
+                kind: None,
                 token: "device-token-1".into(),
                 platform: "web".into(),
                 locale: Some("fr-FR".into()),
@@ -97,6 +98,7 @@ async fn device_registration_refresh_and_delete_flow() -> Result<(), Box<dyn Err
             .uri("/me/devices/refresh")
             .insert_header(("Authorization", format!("Bearer {}", token.clone())))
             .set_json(&DeviceRefreshPayload {
+                kind: None,
                 old_token: "device-token-1".into(),
                 new_token: "device-token-2".into(),
                 platform: None,
@@ -164,6 +166,94 @@ async fn device_registration_refresh_and_delete_flow() -> Result<(), Box<dyn Err
 }
 
 #[tokio::test]
+async fn device_registration_stores_fid_kind_and_refreshes_it() -> Result<(), Box<dyn Error>> {
+    let Some(pool) = obtain_pool().await else {
+        eprintln!("Skipping notifications tests: FIESTAAA_SKIP_DB_TESTS=1");
+        return Ok(());
+    };
+    let _guard = DB_LOCK.lock().await;
+    reset_tables(&pool, &["user_devices", "users"]).await?;
+
+    let secret = "secret";
+    let user_id = seed_user(&pool, "owner@example.com", "owner_handle").await?;
+    let state = build_state(pool.clone(), secret, &[]);
+    let app = test::init_service(App::new().app_data(state).configure(routes::configure)).await;
+    let token = make_token(secret, "owner@example.com", "owner_handle").expect("token");
+
+    let register_resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/me/devices")
+            .insert_header(("Authorization", format!("Bearer {}", token.clone())))
+            .set_json(serde_json::json!({
+                "token": "fid-one",
+                "kind": "fid",
+                "platform": "ios",
+                "locale": "fr-FR",
+                "app_version": "1.0.0"
+            }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(register_resp.status(), StatusCode::OK);
+
+    let kind: String = sqlx::query_scalar(
+        "SELECT token_kind FROM user_devices
+         WHERE user_id = $1 AND fiestaaa_lookup_matches(fcm_token_lookup_hash, $2)",
+    )
+    .bind(user_id)
+    .bind("fid-one")
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(kind, "fid");
+
+    let refresh_resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/me/devices/refresh")
+            .insert_header(("Authorization", format!("Bearer {}", token)))
+            .set_json(serde_json::json!({
+                "old_token": "fid-one",
+                "new_token": "fid-two",
+                "kind": "fid"
+            }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(refresh_resp.status(), StatusCode::OK);
+
+    let refreshed: (String, bool) = sqlx::query_as(
+        "SELECT token_kind, disabled_at IS NULL
+         FROM user_devices
+         WHERE user_id = $1 AND fiestaaa_lookup_matches(fcm_token_lookup_hash, $2)",
+    )
+    .bind(user_id)
+    .bind("fid-two")
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(refreshed.0, "fid");
+    assert!(refreshed.1);
+
+    let old_disabled: bool = sqlx::query_scalar(
+        "SELECT disabled_at IS NOT NULL FROM user_devices
+         WHERE fiestaaa_lookup_matches(fcm_token_lookup_hash, $1)",
+    )
+    .bind("fid-one")
+    .fetch_one(&pool)
+    .await?;
+    assert!(old_disabled);
+
+    let active = fiestaaa_back::notifications::tokens_by_user_ids(&pool, &[user_id]).await?;
+    let values: Vec<&str> = active[&user_id].iter().map(|t| t.value.as_str()).collect();
+    assert_eq!(values, vec!["fid-two"]);
+    assert_eq!(
+        active[&user_id][0].kind,
+        fiestaaa_back::notifications::DeviceTokenKind::Fid
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn device_registration_rejects_invalid_payloads() -> Result<(), Box<dyn Error>> {
     let Some(pool) = obtain_pool().await else {
         eprintln!("Skipping notifications tests: FIESTAAA_SKIP_DB_TESTS=1");
@@ -184,6 +274,7 @@ async fn device_registration_rejects_invalid_payloads() -> Result<(), Box<dyn Er
             .uri("/me/devices")
             .insert_header(("Authorization", format!("Bearer {}", token.clone())))
             .set_json(&DeviceRegisterPayload {
+                kind: None,
                 token: "   ".into(),
                 platform: "web".into(),
                 locale: None,
@@ -198,8 +289,9 @@ async fn device_registration_rejects_invalid_payloads() -> Result<(), Box<dyn Er
         &app,
         test::TestRequest::post()
             .uri("/me/devices")
-            .insert_header(("Authorization", format!("Bearer {}", token)))
+            .insert_header(("Authorization", format!("Bearer {}", token.clone())))
             .set_json(&DeviceRegisterPayload {
+                kind: None,
                 token: "device-token".into(),
                 platform: "desktop".into(),
                 locale: None,
@@ -209,6 +301,26 @@ async fn device_registration_rejects_invalid_payloads() -> Result<(), Box<dyn Er
     )
     .await;
     assert_eq!(invalid_platform_resp.status(), StatusCode::BAD_REQUEST);
+
+    let invalid_kind_resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/me/devices")
+            .insert_header(("Authorization", format!("Bearer {}", token)))
+            .set_json(serde_json::json!({
+                "token": "device-token",
+                "kind": "pager",
+                "platform": "web"
+            }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(invalid_kind_resp.status(), StatusCode::BAD_REQUEST);
+    let invalid_kind_body: Value = test::read_body_json(invalid_kind_resp).await;
+    assert_eq!(
+        invalid_kind_body.get("error").and_then(Value::as_str),
+        Some("invalid_token_kind")
+    );
     Ok(())
 }
 
@@ -455,6 +567,7 @@ async fn cross_user_device_token_takeover_is_rejected() -> Result<(), Box<dyn Er
             .uri("/me/devices")
             .insert_header(("Authorization", format!("Bearer {}", victim_token)))
             .set_json(&DeviceRegisterPayload {
+                kind: None,
                 token: "shared-token".into(),
                 platform: "web".into(),
                 locale: None,
@@ -476,6 +589,7 @@ async fn cross_user_device_token_takeover_is_rejected() -> Result<(), Box<dyn Er
                 format!("Bearer {}", attacker_token.clone()),
             ))
             .set_json(&DeviceRegisterPayload {
+                kind: None,
                 token: "shared-token".into(),
                 platform: "android".into(),
                 locale: None,
@@ -508,6 +622,7 @@ async fn cross_user_device_token_takeover_is_rejected() -> Result<(), Box<dyn Er
             .uri("/me/devices/refresh")
             .insert_header(("Authorization", format!("Bearer {}", attacker_token)))
             .set_json(&DeviceRefreshPayload {
+                kind: None,
                 old_token: String::new(),
                 new_token: "shared-token".into(),
                 platform: None,

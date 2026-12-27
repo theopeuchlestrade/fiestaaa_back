@@ -633,7 +633,13 @@ async fn device_rotation_validation_rolls_back_and_disabled_tokens_do_not_delive
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
     let active = tokens_by_user_ids(&pool, &[qa.id]).await?;
-    assert_eq!(active[&qa.id], vec!["fixture-old"]);
+    assert_eq!(
+        active[&qa.id]
+            .iter()
+            .map(|t| t.value.as_str())
+            .collect::<Vec<_>>(),
+        vec!["fixture-old"]
+    );
     let response = call!(
         app,
         post,
@@ -643,7 +649,13 @@ async fn device_rotation_validation_rolls_back_and_disabled_tokens_do_not_delive
     );
     assert_eq!(response.status(), StatusCode::OK);
     let active = tokens_by_user_ids(&pool, &[qa.id]).await?;
-    assert_eq!(active[&qa.id], vec!["fixture-new"]);
+    assert_eq!(
+        active[&qa.id]
+            .iter()
+            .map(|t| t.value.as_str())
+            .collect::<Vec<_>>(),
+        vec!["fixture-new"]
+    );
     let platform:String=sqlx::query_scalar("SELECT platform FROM user_devices WHERE fiestaaa_lookup_matches(fcm_token_lookup_hash,'fixture-new')").fetch_one(&pool).await?;
     assert_eq!(platform, "ios");
     let response = call!(
