@@ -1,6 +1,6 @@
 # Rust lines coverage
 
-Commit: `bb6b77ce0fc74fb21dc9428ab7aadcfa2c2d0e75` · 2026-12-27T15:11:04.110Z
+Commit: `b5e5ec52b93367e7ce222111964b46c536888b7f` · 2026-12-27T15:21:34.890Z
 
 | Measure | Covered / total | Coverage | Enforced / target |
 |---|---:|---:|---:|
@@ -50,4 +50,4 @@ None.
 
 Coverage does not certify native providers, physical devices or store delivery.
 
-[Source CI](https://github.com/theopeuchlestrade/fiestaaa_back/actions/runs/52127387917)
+[Source CI](https://github.com/theopeuchlestrade/fiestaaa_back/actions/runs/52128708392)
