@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
 ### Added
 
 - Accept Firebase Installation IDs (FID) for push device registration: `user_devices.token_kind`, an optional `kind` field on `POST /me/devices` and `POST /me/devices/refresh`, and FCM v1 direct-send addressing via `message.fid` (#273).
