@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Accept Firebase Installation IDs (FID) for push device registration: `user_devices.token_kind`, an optional `kind` field on `POST /me/devices` and `POST /me/devices/refresh`, and FCM v1 direct-send addressing via `message.fid` (#273).
+
+### Fixed
+
+- Fix block guard bypass on invitation status update (#269).
+
+### Security
+
+- Fix 9 low-severity security findings from Sunfire Review (#270).
+
+### Changed
+
+- Bump the cargo-dependencies group with 7 updates and taiki-e/install-action from 2.90.19 to 2.91.3 (#271, #272).
+
 ## [0.6.5] - 2026-12-16
 
 ### Security
