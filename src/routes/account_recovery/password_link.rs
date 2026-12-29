@@ -56,14 +56,6 @@ fn invalid() -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, "invalid_or_expired_proof", None)
 }
 
-fn mail_config(state: &AppState) -> Option<(&str, &str, &str)> {
-    Some((
-        state.password_link_mail_url.as_deref()?,
-        state.invitation_email_sender.as_deref()?,
-        state.invitation_email_api_key.as_deref()?,
-    ))
-}
-
 async fn methods(state: &AppState, user: &AuthenticatedUser) -> ApiResult<LoginMethods> {
     let (enabled, provider) = sqlx::query_as::<_, (bool, bool)>(
         "SELECT password_login_enabled, EXISTS(SELECT 1 FROM oauth_identities WHERE user_id = users.id)
@@ -74,7 +66,7 @@ async fn methods(state: &AppState, user: &AuthenticatedUser) -> ApiResult<LoginM
         .await.map_err(|_| unavailable())?.ok_or_else(conflict)?;
     Ok(LoginMethods {
         password_enabled: enabled,
-        can_add_password: !enabled && provider && mail_config(state).is_some(),
+        can_add_password: !enabled && provider && state.password_link_mail().is_some(),
     })
 }
 
@@ -110,7 +102,7 @@ async fn authorize(
     }
     let session = recent_provider_session(req, &state.jwt_secret)
         .ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "recent_login_required", None))?;
-    mail_config(state).ok_or_else(unavailable)?;
+    state.password_link_mail().ok_or_else(unavailable)?;
     if expected != user.public_id || !methods(state, user).await?.can_add_password {
         return Err(conflict());
     }
@@ -149,7 +141,7 @@ pub async fn request_link(
         "password-link-request",
     )
     .await?;
-    let (url, sender, key) = mail_config(&state).ok_or_else(unavailable)?;
+    let mail = state.password_link_mail().ok_or_else(unavailable)?;
     let code = format!("{:08}", rand::random_range(0..100_000_000u32));
     let digest = proof(&state, &session, &code).finalize().into_bytes();
     let result = sqlx::query(
@@ -171,9 +163,9 @@ pub async fn request_link(
         return Err(limited());
     }
     let sent = state.http_client
-        .post(url)
-        .bearer_auth(key)
-        .json(&json!({"from":sender,"to":[user.email],"subject":"Fiestaaa — Ajouter un mot de passe / Add a password",
+        .post(mail.endpoint)
+        .bearer_auth(mail.api_key)
+        .json(&json!({"from":mail.sender,"to":[user.email],"subject":"Fiestaaa — Ajouter un mot de passe / Add a password",
             "text":format!("Code Fiestaaa : {code}\n\nValable 10 minutes pour ajouter un mot de passe. Ne le partagez pas. Ignorez ce message si vous n’avez rien demandé.\nValid for 10 minutes to add a password. Do not share it. Ignore this message if you did not request it.")}))
         .send().await;
     if !sent.is_ok_and(|r| r.status().is_success()) {
