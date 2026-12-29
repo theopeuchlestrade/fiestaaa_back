@@ -142,3 +142,4 @@ pub async fn confirm_reset(
         .insert_header(("Cache-Control", "no-store"))
         .json(json!({"status":"password_reset"}))
 }
+pub mod password_link;

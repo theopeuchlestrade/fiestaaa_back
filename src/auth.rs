@@ -251,17 +251,28 @@ pub async fn fetch_user_auth(
 }
 
 pub fn encode_jwt(claims: &Claims, secret: &str) -> Result<String, AuthError> {
-    encode_session_jwt(claims, secret, None)
+    encode_session_jwt(claims, secret, None, None)
 }
 
 pub fn encode_mobile_jwt(claims: &Claims, secret: &str) -> Result<String, AuthError> {
-    encode_session_jwt(claims, secret, Some("mobile"))
+    encode_session_jwt(claims, secret, Some("mobile"), None)
 }
 
-fn encode_session_jwt(
+// Refresh and legacy migration deliberately never mint this signed proof.
+pub(crate) fn recent_provider_session(req: &HttpRequest, secret: &str) -> Option<String> {
+    let token = extract_token_from_auth(req).ok()?;
+    let key = DecodingKey::from_secret(secret.as_bytes()).ok()?;
+    let data =
+        decode::<serde_json::Value>(&token, &key, &Validation::new(Algorithm::HS256)).ok()?;
+    let signed_at = data.claims.get("provider_login_at")?.as_u64()?;
+    (now_ts().checked_sub(signed_at)? < 900).then(|| token_hash(&token))
+}
+
+pub(crate) fn encode_session_jwt(
     claims: &Claims,
     secret: &str,
     session_kind: Option<&str>,
+    provider_login_at: Option<u64>,
 ) -> Result<String, AuthError> {
     // Independent logins/renewals in the same second must not share a token:
     // otherwise revoking one token can also revoke another device's session.
@@ -272,6 +283,8 @@ fn encode_session_jwt(
         jti: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         session_kind: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        provider_login_at: Option<u64>,
     }
     let key = EncodingKey::from_secret(secret.as_bytes()).map_err(|_| AuthError::JwtFailed)?;
     encode(
@@ -280,6 +293,7 @@ fn encode_session_jwt(
             claims,
             jti: Uuid::new_v4().to_string(),
             session_kind,
+            provider_login_at,
         },
         &key,
     )

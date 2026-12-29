@@ -32,6 +32,9 @@ use crate::models::{
         crate::apple::reauthorize,
         crate::apple::android_callback,
         crate::routes::account_recovery::request_reset,
+        crate::routes::account_recovery::password_link::login_methods,
+        crate::routes::account_recovery::password_link::request_link,
+        crate::routes::account_recovery::password_link::confirm_link,
         crate::routes::account_recovery::confirm_reset,
         crate::routes::root::hello,
         crate::routes::root::me,
@@ -202,7 +205,7 @@ mod tests {
         let document = serde_json::to_string_pretty(&ApiDoc::openapi()).expect("OpenAPI JSON");
         assert_eq!(
             sha256_hex(&document),
-            "5c6c992e729ac41a2ae5a0e29c373a9dd830e5adf86cc76e1dcdb4c42060b999",
+            "d1e31aee0566576b9f65cea3b693ff2940e972651a4d8dfa43c2a7c81cff0529",
             "OpenAPI changed: review the generated contract, then update this hash"
         );
     }
