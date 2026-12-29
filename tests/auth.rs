@@ -115,6 +115,24 @@ async fn mock_google_tokeninfo(req: HttpRequest) -> HttpResponse {
             "email_verified": true
         }));
     }
+    if query.contains("id_token=recent-google-id-token")
+        || query.contains("access_token=timed-google-access-token")
+        || query.contains("access_token=old-google-access-token")
+    {
+        let issued = if query.contains("old-google") {
+            now_ts() - 901
+        } else {
+            now_ts()
+        };
+        return HttpResponse::Ok().json(serde_json::json!({
+            "aud": TEST_GOOGLE_WEB_CLIENT_ID,
+            "iss": "https://accounts.google.com",
+            "sub": "google-access-subject",
+            "email": "access.user@example.com",
+            "email_verified": true,
+            "iat": issued.to_string()
+        }));
+    }
     if query.contains("access_token=valid-google-access-token") {
         return HttpResponse::Ok().json(serde_json::json!({
             "audience": TEST_GOOGLE_WEB_CLIENT_ID,
@@ -1966,6 +1984,67 @@ async fn password_link_is_opt_in_and_mail_failure_invalidates_the_challenge()
             .fetch_one(&pool)
             .await?
     );
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn password_link_google_requires_verified_issuance_even_after_new_login()
+-> Result<(), Box<dyn Error>> {
+    use serde_json::json;
+    let Some(pool) = obtain_pool().await else {
+        return Ok(());
+    };
+    let _guard = DB_LOCK.lock().await;
+    reset_tables(&pool, &["users"]).await?;
+    let server = spawn_oauth_mock_server()?;
+    let app = test::init_service(
+        App::new()
+            .app_data(linking_state(&pool, &server))
+            .configure(routes::configure),
+    )
+    .await;
+    let mut account = None;
+    for (payload, expected) in [
+        (json!({"accessToken":"valid-google-access-token"}), 403),
+        (json!({"accessToken":"old-google-access-token"}), 403),
+        (json!({"accessToken":"timed-google-access-token"}), 202),
+        (json!({"idToken":"recent-google-id-token"}), 202),
+    ] {
+        let login = test::call_service(
+            &app,
+            test::TestRequest::post()
+                .uri("/auth/oauth/google")
+                .insert_header(("X-Fiestaaa-Auth-Response", "bearer"))
+                .set_json(payload)
+                .to_request(),
+        )
+        .await;
+        assert_eq!(login.status(), 200);
+        let body: Value = test::read_body_json(login).await;
+        let id = body["public_id"].as_str().unwrap();
+        assert_eq!(account.get_or_insert_with(|| id.to_owned()), id);
+        let request = link_call(
+            LINK_REQUEST,
+            body["token"].as_str().unwrap(),
+            json!({"public_id":id}),
+        )
+        .to_request();
+        let response = test::call_service(&app, request).await;
+        assert_eq!(response.status().as_u16(), expected);
+        if expected == 403 {
+            let error: Value = test::read_body_json(response).await;
+            assert_eq!(error["error"], "recent_login_required");
+            assert!(server.mailbox.lock().unwrap().is_none());
+        } else {
+            assert!(server.mailbox.lock().unwrap().take().is_some());
+            sqlx::query(
+                "UPDATE password_link_challenges SET requested_at=NOW()-INTERVAL '2 minutes'",
+            )
+            .execute(&pool)
+            .await?;
+        }
+    }
     server.stop().await;
     Ok(())
 }

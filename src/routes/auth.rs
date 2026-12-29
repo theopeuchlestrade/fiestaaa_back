@@ -1511,14 +1511,11 @@ async fn oauth_google(
         handle: user.handle.clone(),
         exp,
     };
-    // Do not renew the proof window by presenting an older ID token.
-    // Google's opaque web access tokens may lack iat. In that case the
-    // fresh credential check is the successful tokeninfo exchange above.
-    let provider_login_at = match token_info.get("iat") {
-        Some(value) => value.as_u64().or_else(|| value.as_str()?.parse().ok()),
-        None if id_token.is_none() => Some(now_ts()),
-        None => None,
-    };
+    // A successful tokeninfo lookup does not prove when a credential was
+    // issued. Missing/invalid iat permits normal sign-in only, never linking.
+    let provider_login_at = token_info
+        .get("iat")
+        .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()));
     issue_session(
         &req,
         &state,
