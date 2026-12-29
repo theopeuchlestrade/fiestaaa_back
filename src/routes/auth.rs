@@ -9,10 +9,9 @@ use uuid::Uuid;
 
 use crate::{
     auth::{
-        build_cleared_session_cookie, build_session_cookie, encode_jwt, fetch_user_auth,
-        hash_password, now_ts, random_password_token, revoke_auth_token_from_request,
-        should_secure_cookie, validate_password_strength, verify_password,
-        verify_password_for_missing_user,
+        build_cleared_session_cookie, build_session_cookie, fetch_user_auth, hash_password, now_ts,
+        random_password_token, revoke_auth_token_from_request, should_secure_cookie,
+        validate_password_strength, verify_password, verify_password_for_missing_user,
     },
     handles::{generate_unique_handle, handle_available, is_valid_handle, normalize_handle},
     models::{
@@ -134,6 +133,7 @@ async fn issue_session(
     mut claims: Claims,
     email: String,
     handle: String,
+    provider_login_at: Option<u64>,
 ) -> HttpResponse {
     let refresh_token = if wants_refresh_session(req) {
         claims.exp = (now_ts() + 3600) as usize;
@@ -151,7 +151,15 @@ async fn issue_session(
     } else {
         None
     };
-    session_response(req, state, &claims, email, handle, refresh_token)
+    session_response(
+        req,
+        state,
+        &claims,
+        email,
+        handle,
+        refresh_token,
+        provider_login_at,
+    )
 }
 
 fn session_response(
@@ -161,12 +169,14 @@ fn session_response(
     email: String,
     handle: String,
     refresh_token: Option<String>,
+    provider_login_at: Option<u64>,
 ) -> HttpResponse {
-    let token = if refresh_token.is_some() {
-        crate::auth::encode_mobile_jwt(claims, &state.jwt_secret)
-    } else {
-        encode_jwt(claims, &state.jwt_secret)
-    };
+    let token = crate::auth::encode_session_jwt(
+        claims,
+        &state.jwt_secret,
+        refresh_token.is_some().then_some("mobile"),
+        provider_login_at,
+    );
     match token {
         Ok(token) => token_response(
             token,
@@ -239,6 +249,7 @@ pub async fn refresh_session(
                     },
                     user.email,
                     user.handle,
+                    None,
                 )
                 .await
             }
@@ -300,7 +311,15 @@ pub async fn refresh_session(
         handle: row.handle.clone(),
         exp: (now_ts() + 3600) as usize,
     };
-    session_response(&req, &state, &claims, row.email, row.handle, Some(next))
+    session_response(
+        &req,
+        &state,
+        &claims,
+        row.email,
+        row.handle,
+        Some(next),
+        None,
+    )
 }
 
 fn invalid_refresh() -> HttpResponse {
@@ -1091,7 +1110,7 @@ pub async fn complete_registration(
         handle: final_handle.clone(),
         exp,
     };
-    issue_session(&req, &state, claims, pending.email, final_handle).await
+    issue_session(&req, &state, claims, pending.email, final_handle, None).await
 }
 
 #[utoipa::path(
@@ -1243,8 +1262,17 @@ async fn fetch_user_by_email(
     .await
 }
 
+fn invalid_oauth_identity() -> HttpResponse {
+    HttpResponse::Unauthorized().json(ErrorResponse {
+        error: "invalid_credentials".into(),
+        details: None,
+    })
+}
+
 async fn create_oauth_user(
     state: &web::Data<AppState>,
+    provider: &str,
+    provider_subject: &str,
     email: &str,
 ) -> Result<OAuthUserRow, HttpResponse> {
     let new_handle = match generate_unique_handle(&state.db).await {
@@ -1267,9 +1295,12 @@ async fn create_oauth_user(
         }
     };
 
-    let inserted = sqlx::query_as::<_, OAuthUserRow>(
+    // A verified email does not prove ownership of an existing account.
+    // Publish the new user and identity atomically, including concurrent signups.
+    let mut tx = state.db.begin().await.map_err(|_| session_db_error())?;
+    let user = sqlx::query_as::<_, OAuthUserRow>(
         "INSERT INTO users (email_ciphertext, email_lookup_hash, handle, password_hash, password_login_enabled)
-         VALUES (fiestaaa_encrypt_text($1), fiestaaa_email_lookup($1), $2, $3, FALSE)
+         VALUES (fiestaaa_encrypt_text($1), fiestaaa_email_lookup($1), $2, $3, FALSE) ON CONFLICT DO NOTHING
          RETURNING id,
                    public_id,
                    fiestaaa_decrypt_text(email_ciphertext) AS email,
@@ -1278,25 +1309,35 @@ async fn create_oauth_user(
     .bind(email)
     .bind(&new_handle)
     .bind(&hash)
-    .fetch_one(&state.db)
-    .await;
-
-    match inserted {
-        Ok(user) => Ok(user),
-        Err(Error::Database(db_err)) if db_err.code().as_deref() == Some("23505") => {
-            match fetch_user_by_email(&state.db, email).await {
-                Ok(Some(user)) => Ok(user),
-                _ => Err(HttpResponse::InternalServerError().json(ErrorResponse {
-                    error: "db_error".into(),
-                    details: None,
-                })),
-            }
-        }
-        Err(_) => Err(HttpResponse::InternalServerError().json(ErrorResponse {
-            error: "db_error".into(),
-            details: None,
-        })),
+    .fetch_optional(&mut *tx).await.map_err(|_|session_db_error())?.ok_or_else(invalid_oauth_identity)?;
+    let insert_identity = sqlx::query(
+        "INSERT INTO oauth_identities (
+            provider,
+            provider_subject_ciphertext,
+            provider_subject_lookup_hash,
+            user_id
+         )
+         VALUES ($1, fiestaaa_encrypt_text($2), fiestaaa_lookup_text($2), $3)
+         ON CONFLICT (provider, provider_subject_lookup_hash) DO NOTHING",
+    )
+    .bind(provider)
+    .bind(provider_subject)
+    .bind(user.id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| session_db_error())?;
+    if insert_identity.rows_affected() != 1 {
+        return Err(invalid_oauth_identity());
     }
+    sqlx::query(
+        "DELETE FROM pending_registrations WHERE fiestaaa_email_matches(email_lookup_hash, $1)",
+    )
+    .bind(email)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| session_db_error())?;
+    tx.commit().await.map_err(|_| session_db_error())?;
+    Ok(user)
 }
 
 async fn resolve_oauth_user(
@@ -1326,55 +1367,7 @@ async fn resolve_oauth_user(
         }));
     };
 
-    let user = match fetch_user_by_email(&state.db, &email).await {
-        Ok(Some(user)) => user,
-        Ok(None) => create_oauth_user(state, &email).await?,
-        Err(_) => {
-            return Err(HttpResponse::InternalServerError().json(ErrorResponse {
-                error: "db_error".into(),
-                details: None,
-            }));
-        }
-    };
-
-    let insert_identity = sqlx::query(
-        "INSERT INTO oauth_identities (
-            provider,
-            provider_subject_ciphertext,
-            provider_subject_lookup_hash,
-            user_id
-         )
-         VALUES ($1, fiestaaa_encrypt_text($2), fiestaaa_lookup_text($2), $3)
-         ON CONFLICT (provider, provider_subject_lookup_hash) DO NOTHING",
-    )
-    .bind(provider)
-    .bind(provider_subject)
-    .bind(user.id)
-    .execute(&state.db)
-    .await;
-    if insert_identity.is_err() {
-        return Err(HttpResponse::InternalServerError().json(ErrorResponse {
-            error: "db_error".into(),
-            details: None,
-        }));
-    }
-    let _ = sqlx::query(
-        "DELETE FROM pending_registrations WHERE fiestaaa_email_matches(email_lookup_hash, $1)",
-    )
-    .bind(&email)
-    .execute(&state.db)
-    .await;
-
-    match fetch_oauth_user_by_identity(&state.db, provider, provider_subject).await {
-        Ok(Some(user)) => {
-            let _ = touch_oauth_identity(&state.db, provider, provider_subject).await;
-            Ok(user)
-        }
-        _ => Err(HttpResponse::InternalServerError().json(ErrorResponse {
-            error: "db_error".into(),
-            details: None,
-        })),
-    }
+    create_oauth_user(state, provider, provider_subject, &email).await
 }
 
 async fn oauth_google(
@@ -1518,7 +1511,23 @@ async fn oauth_google(
         handle: user.handle.clone(),
         exp,
     };
-    issue_session(&req, &state, claims, user.email, user.handle).await
+    // Do not renew the proof window by presenting an older ID token.
+    // Google's opaque web access tokens may lack iat. In that case the
+    // fresh credential check is the successful tokeninfo exchange above.
+    let provider_login_at = match token_info.get("iat") {
+        Some(value) => value.as_u64().or_else(|| value.as_str()?.parse().ok()),
+        None if id_token.is_none() => Some(now_ts()),
+        None => None,
+    };
+    issue_session(
+        &req,
+        &state,
+        claims,
+        user.email,
+        user.handle,
+        provider_login_at,
+    )
+    .await
 }
 
 async fn oauth_apple(
@@ -1591,7 +1600,16 @@ async fn oauth_apple(
     validation.set_audience(&allowed_aud);
     validation.set_issuer(&["https://appleid.apple.com"]);
 
-    let claims = match jsonwebtoken::decode::<AppleClaims>(id_token, &decoding_key, &validation) {
+    #[derive(Deserialize)]
+    struct AppleLogin {
+        #[serde(flatten)]
+        identity: AppleClaims,
+        iat: Option<u64>,
+    }
+    let AppleLogin {
+        identity: claims,
+        iat,
+    } = match jsonwebtoken::decode::<AppleLogin>(id_token, &decoding_key, &validation) {
         Ok(data) => data.claims,
         Err(_) => {
             return HttpResponse::Unauthorized().json(ErrorResponse {
@@ -1624,7 +1642,7 @@ async fn oauth_apple(
         handle: user.handle.clone(),
         exp,
     };
-    issue_session(&req, &state, claims, user.email, user.handle).await
+    issue_session(&req, &state, claims, user.email, user.handle, iat).await
 }
 
 #[derive(serde::Deserialize)]
@@ -1796,7 +1814,7 @@ pub async fn login(
         handle: auth_row.handle.clone(),
         exp,
     };
-    issue_session(&req, &state, claims, auth_row.email, auth_row.handle).await
+    issue_session(&req, &state, claims, auth_row.email, auth_row.handle, None).await
 }
 
 #[cfg(test)]

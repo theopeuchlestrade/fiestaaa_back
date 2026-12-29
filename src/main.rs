@@ -114,6 +114,9 @@ async fn main() -> std::io::Result<()> {
         ),
         geocoding_base_url: cfg.geocoding_base_url.clone(),
         geocoding_country_codes: cfg.geocoding_country_codes.clone(),
+        password_link_mail_url: (std::env::var("FIESTAAA_PASSWORD_LINK_ENABLED").as_deref()
+            == Ok("true"))
+        .then(|| "https://api.resend.com/emails".to_owned()),
         invitation_email_sender: cfg.invitation_email_sender.clone(),
         invitation_email_api_key: cfg.invitation_email_api_key.clone(),
         app_base_url: cfg.app_base_url.clone(),

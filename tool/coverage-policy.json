@@ -34,7 +34,8 @@
     {
       "name": "recovery-deletion",
       "paths": [
-        "src/routes/account_recovery.rs"
+        "src/routes/account_recovery.rs",
+        "src/routes/account_recovery/password_link.rs"
       ],
       "floor": 80,
       "target": 80

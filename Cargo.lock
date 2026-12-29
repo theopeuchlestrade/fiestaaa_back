@@ -1146,6 +1146,7 @@ dependencies = [
  "dotenvy",
  "env_logger",
  "futures-util",
+ "hmac",
  "image",
  "jiff",
  "jsonwebtoken",

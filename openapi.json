@@ -4322,6 +4322,218 @@
         }
       }
     },
+    "/me/login-methods": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "login_methods",
+        "responses": {
+          "200": {
+            "description": "Login methods of the authenticated account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginMethods"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/password-link/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Verify in the same recent provider session. Success revokes all sessions and requires a fresh login.",
+        "operationId": "confirm_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordLinkConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "password_linked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "weak_password or invalid_or_expired_proof",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "recent_login_required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "method_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "recovery_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/password-link/request": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Send an eight-digit code to the account email. Requires direct provider login within 15 minutes.",
+        "operationId": "request_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "verification_requested, code valid for ten minutes in this session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "recent_login_required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "method_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "recovery_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/my/invitations": {
       "get": {
         "tags": [
@@ -6624,6 +6836,21 @@
           }
         }
       },
+      "LoginMethods": {
+        "type": "object",
+        "required": [
+          "password_enabled",
+          "can_add_password"
+        ],
+        "properties": {
+          "can_add_password": {
+            "type": "boolean"
+          },
+          "password_enabled": {
+            "type": "boolean"
+          }
+        }
+      },
       "LoginPayload": {
         "type": "object",
         "required": [
@@ -6738,6 +6965,44 @@
             ]
           }
         }
+      },
+      "PasswordLinkConfirm": {
+        "type": "object",
+        "required": [
+          "public_id",
+          "code",
+          "password"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "writeOnly": true,
+            "pattern": "^[0-9]{8}$"
+          },
+          "password": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasswordLinkRequest": {
+        "type": "object",
+        "required": [
+          "public_id"
+        ],
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Expected signed-in account (guards against cookie changes in another tab)."
+          }
+        },
+        "additionalProperties": false
       },
       "PaymentProvider": {
         "type": "object",

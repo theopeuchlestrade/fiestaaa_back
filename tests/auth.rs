@@ -154,7 +154,14 @@ async fn mock_apple_keys() -> HttpResponse {
     }))
 }
 
+type Mailbox = web::Data<std::sync::Mutex<Option<Value>>>;
+async fn mock_link_email(mailbox: Mailbox, mail: web::Json<Value>) -> HttpResponse {
+    *mailbox.lock().unwrap() = Some(mail.into_inner());
+    HttpResponse::Accepted().finish()
+}
+
 struct OAuthMockServer {
+    mailbox: Mailbox,
     base_url: String,
     handle: ServerHandle,
     thread: JoinHandle<()>,
@@ -169,10 +176,14 @@ impl OAuthMockServer {
 
 fn spawn_oauth_mock_server() -> Result<OAuthMockServer, Box<dyn Error>> {
     let (tx, rx) = std::sync::mpsc::channel::<std::io::Result<(SocketAddr, ServerHandle)>>();
+    let mailbox = web::Data::new(std::sync::Mutex::new(None));
+    let inbox = mailbox.clone();
     let thread = std::thread::spawn(move || {
         actix_web::rt::System::new().block_on(async move {
-            let server = match HttpServer::new(|| {
+            let server = match HttpServer::new(move || {
                 App::new()
+                    .app_data(inbox.clone())
+                    .route("/emails", web::post().to(mock_link_email))
                     .route("/google/tokeninfo", web::get().to(mock_google_tokeninfo))
                     .route("/google/userinfo", web::get().to(mock_google_userinfo))
                     .route("/apple/keys", web::get().to(mock_apple_keys))
@@ -197,6 +208,7 @@ fn spawn_oauth_mock_server() -> Result<OAuthMockServer, Box<dyn Error>> {
     });
     let (addr, handle) = rx.recv()??;
     Ok(OAuthMockServer {
+        mailbox,
         base_url: format!("http://{addr}"),
         handle,
         thread,
@@ -216,6 +228,7 @@ fn oauth_test_config(base_url: &str) -> TestOAuthConfig {
 
 #[derive(Serialize)]
 struct TestAppleClaims<'a> {
+    iat: u64,
     sub: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     email: Option<&'a str>,
@@ -234,6 +247,7 @@ fn apple_id_token_with_exp(aud: &str, sub: &str, email: Option<&str>, exp: usize
     let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
     header.kid = Some(TEST_APPLE_KID.into());
     let claims = TestAppleClaims {
+        iat: now_ts(),
         sub,
         email,
         email_verified: email.map(|_| serde_json::json!("true")),
@@ -1560,5 +1574,398 @@ async fn deleted_user_token_cannot_access_events() -> Result<(), Box<dyn Error>>
         Some("user_not_found")
     );
 
+    Ok(())
+}
+
+const LINK_REQUEST: &str = "/me/password-link/request";
+const LINK_CONFIRM: &str = "/me/password-link/confirm";
+const RELAY: &str = "relay@privaterelay.appleid.com";
+
+fn apple_login(subject: &str) -> test::TestRequest {
+    test::TestRequest::post().uri("/auth/oauth/apple")
+        .insert_header(("X-Fiestaaa-Auth-Response","bearer-refresh"))
+        .set_json(serde_json::json!({"idToken":apple_id_token(TEST_APPLE_SERVICE_ID,subject,Some(RELAY))}))
+}
+fn link_call(uri: &str, token: &str, body: Value) -> test::TestRequest {
+    test::TestRequest::post()
+        .uri(uri)
+        .insert_header((AUTHORIZATION, format!("Bearer {token}")))
+        .set_json(body)
+}
+fn authenticated_get(uri: &str, token: &str) -> test::TestRequest {
+    test::TestRequest::get()
+        .uri(uri)
+        .insert_header((AUTHORIZATION, format!("Bearer {token}")))
+}
+fn linking_state(
+    pool: &sqlx::PgPool,
+    server: &OAuthMockServer,
+) -> web::Data<fiestaaa_back::state::AppState> {
+    let state = build_state_with_oauth_config(
+        pool.clone(),
+        "secret",
+        &[],
+        oauth_test_config(&server.base_url),
+    );
+    let mut inner = state.into_inner();
+    let cfg = std::sync::Arc::get_mut(&mut inner).unwrap();
+    cfg.password_link_mail_url = Some(format!("{}/emails", server.base_url));
+    cfg.invitation_email_sender = Some("test@example.invalid".into());
+    cfg.invitation_email_api_key = Some(Uuid::new_v4().to_string());
+    web::Data::from(inner)
+}
+fn take_code(server: &OAuthMockServer) -> String {
+    let mail = server.mailbox.lock().unwrap().take().unwrap();
+    assert_eq!(mail["to"], serde_json::json!([RELAY]));
+    let code = mail["text"]
+        .as_str()
+        .unwrap()
+        .split_whitespace()
+        .find(|v| v.len() == 8 && v.bytes().all(|c| c.is_ascii_digit()))
+        .unwrap();
+    code.to_owned()
+}
+
+#[tokio::test]
+async fn password_link_relay_preserves_membership_and_revokes_all_sessions()
+-> Result<(), Box<dyn Error>> {
+    use serde_json::json;
+    let Some(pool) = obtain_pool().await else {
+        return Ok(());
+    };
+    let _guard = DB_LOCK.lock().await;
+    reset_tables(&pool, &["users"]).await?;
+    let server = spawn_oauth_mock_server()?;
+    let state = linking_state(&pool, &server);
+    let app = test::init_service(App::new().app_data(state).configure(routes::configure)).await;
+    let session: Value =
+        test::call_and_read_body_json(&app, apple_login("existing").to_request()).await;
+    let token = session["token"].as_str().unwrap();
+    let id = &session["public_id"];
+    let methods: Value = test::call_and_read_body_json(
+        &app,
+        authenticated_get("/me/login-methods", token).to_request(),
+    )
+    .await;
+    assert_eq!(
+        methods,
+        json!({"password_enabled":false,"can_add_password":true})
+    );
+    let event:i64=sqlx::query_scalar("INSERT INTO events(name_event,description,owner_user_id,date_event,start_time,address_ciphertext) SELECT 'Shared','test',id,CURRENT_DATE + 1,'12:00',fiestaaa_encrypt_text('test') FROM users RETURNING event_id").fetch_one(&pool).await?;
+    sqlx::query(
+        "INSERT INTO invitations(event_id,user_id,status) SELECT $1,id,'Accepted' FROM users",
+    )
+    .bind(event)
+    .execute(&pool)
+    .await?;
+    let request = || link_call(LINK_REQUEST, token, json!({"public_id":id})).to_request();
+    let (a, b) = tokio::join!(
+        test::call_service(&app, request()),
+        test::call_service(&app, request())
+    );
+    let mut statuses = [a.status().as_u16(), b.status().as_u16()];
+    statuses.sort();
+    assert_eq!(statuses, [202, 429]);
+    let code = take_code(&server);
+    let confirm = |credential: &str| {
+        link_call(
+            LINK_CONFIRM,
+            credential,
+            json!({"public_id":id,"code":code,"password":common::fixture_password()}),
+        )
+        .to_request()
+    };
+    let second: Value =
+        test::call_and_read_body_json(&app, apple_login("existing").to_request()).await;
+    let other = second["token"].as_str().unwrap();
+    assert_eq!(test::call_service(&app, confirm(other)).await.status(), 400);
+    let (a, b) = tokio::join!(
+        test::call_service(&app, confirm(token)),
+        test::call_service(&app, confirm(token))
+    );
+    let success = if a.status() == 200 {
+        assert_ne!(b.status(), 200);
+        a
+    } else {
+        assert_eq!(b.status(), 200);
+        b
+    };
+    assert!(success.headers().contains_key("set-cookie"));
+    assert_eq!(test::call_service(&app, confirm(token)).await.status(), 401);
+    assert_eq!(
+        test::call_service(&app, authenticated_get("/me", other).to_request())
+            .await
+            .status(),
+        401
+    );
+    let refresh = test::TestRequest::post()
+        .uri("/auth/refresh")
+        .insert_header(("X-Fiestaaa-Auth-Response", "bearer-refresh"))
+        .set_json(json!({"refresh_token":session["refresh_token"]}))
+        .to_request();
+    assert_eq!(test::call_service(&app, refresh).await.status(), 401);
+    // Legacy native login using the existing handle still returns a bearer.
+    let login: Value = test::call_and_read_body_json(
+        &app,
+        test::TestRequest::post()
+            .uri("/auth/login")
+            .insert_header(("X-Fiestaaa-Auth-Response", "bearer"))
+            .set_json(json!({"identifier":session["handle"],"password":common::fixture_password()}))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(&login["public_id"], id);
+    let fresh = login["token"].as_str().unwrap();
+    assert_eq!(
+        test::call_service(
+            &app,
+            authenticated_get(&format!("/events/{event}"), fresh).to_request()
+        )
+        .await
+        .status(),
+        200
+    );
+    let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM invitations i JOIN users u ON i.user_id=u.id WHERE u.public_id=$1 AND event_id=$2 AND status='Accepted'").bind(Uuid::parse_str(id.as_str().unwrap())?).bind(event).fetch_one(&pool).await?;
+    assert_eq!(count, 1);
+    let provider: Value =
+        test::call_and_read_body_json(&app, apple_login("existing").to_request()).await;
+    assert_eq!(&provider["public_id"], id);
+    assert_eq!(
+        test::call_service(&app, confirm(provider["token"].as_str().unwrap()))
+            .await
+            .status(),
+        409
+    );
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn password_link_rejects_collision_renewal_expiry_and_suspension()
+-> Result<(), Box<dyn Error>> {
+    use serde_json::json;
+    let Some(pool) = obtain_pool().await else {
+        return Ok(());
+    };
+    let _guard = DB_LOCK.lock().await;
+    reset_tables(&pool, &["users"]).await?;
+    let server = spawn_oauth_mock_server()?;
+    let state = linking_state(&pool, &server);
+    let app = test::init_service(App::new().app_data(state).configure(routes::configure)).await;
+    let session: Value =
+        test::call_and_read_body_json(&app, apple_login("original").to_request()).await;
+    let token = session["token"].as_str().unwrap();
+    let id = &session["public_id"];
+    let collision = test::call_service(&app, apple_login("different").to_request()).await;
+    assert_eq!(collision.status(), 401);
+    let body: Value = test::read_body_json(collision).await;
+    assert_eq!(body["error"], "invalid_credentials");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM oauth_identities")
+            .fetch_one(&pool)
+            .await?,
+        1
+    );
+    let request = |credential: &str| {
+        link_call(LINK_REQUEST, credential, json!({"public_id":id})).to_request()
+    };
+    assert_eq!(
+        test::call_service(
+            &app,
+            test::TestRequest::post()
+                .uri(LINK_REQUEST)
+                .set_json(json!({"public_id":id}))
+                .to_request()
+        )
+        .await
+        .status(),
+        401
+    );
+    for email in [RELAY, "unknown@example.invalid"] {
+        let reset = test::TestRequest::post()
+            .uri("/auth/password-reset/request")
+            .set_json(json!({"email":email}))
+            .to_request();
+        assert_eq!(test::call_service(&app, reset).await.status(), 202);
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM password_resets")
+            .fetch_one(&pool)
+            .await?,
+        0
+    );
+    let mut stale = json!(decode_jwt(token, "secret").unwrap());
+    stale["provider_login_at"] = json!(now_ts() - 901);
+    let stale_token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &stale,
+        &jsonwebtoken::EncodingKey::from_secret(b"secret")?,
+    )?;
+    assert_eq!(
+        test::call_service(&app, request(&stale_token))
+            .await
+            .status(),
+        403
+    );
+    let migration = test::TestRequest::post()
+        .uri("/auth/refresh")
+        .insert_header((AUTHORIZATION, format!("Bearer {stale_token}")))
+        .insert_header(("X-Fiestaaa-Auth-Response", "bearer-refresh"))
+        .set_json(json!({}))
+        .to_request();
+    let migrated: Value = test::call_and_read_body_json(&app, migration).await;
+    assert_eq!(
+        test::call_service(&app, request(migrated["token"].as_str().unwrap()))
+            .await
+            .status(),
+        403
+    );
+    sqlx::query("UPDATE mobile_sessions SET created_at=NOW()-INTERVAL '1 day'")
+        .execute(&pool)
+        .await?;
+    let refresh = test::TestRequest::post()
+        .uri("/auth/refresh")
+        .insert_header(("X-Fiestaaa-Auth-Response", "bearer-refresh"))
+        .set_json(json!({"refresh_token":session["refresh_token"]}))
+        .to_request();
+    let refreshed: Value = test::call_and_read_body_json(&app, refresh).await;
+    assert_eq!(
+        test::call_service(&app, request(refreshed["token"].as_str().unwrap()))
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(
+        test::call_service(
+            &app,
+            link_call(LINK_REQUEST, token, json!({"public_id":Uuid::new_v4()})).to_request()
+        )
+        .await
+        .status(),
+        409
+    );
+    assert_eq!(test::call_service(&app, request(token)).await.status(), 202);
+    let code = take_code(&server);
+    let confirm = |code: &str, pass: &str| {
+        link_call(
+            LINK_CONFIRM,
+            token,
+            json!({"public_id":id,"code":code,"password":pass}),
+        )
+        .to_request()
+    };
+    assert_eq!(
+        test::call_service(&app, confirm(&code, "short"))
+            .await
+            .status(),
+        400
+    );
+    let password = common::fixture_password();
+    let wrong = if code == "00000000" {
+        "00000001"
+    } else {
+        "00000000"
+    };
+    for _ in 0..5 {
+        assert_eq!(
+            test::call_service(&app, confirm(wrong, password))
+                .await
+                .status(),
+            400
+        );
+    }
+    assert_eq!(
+        test::call_service(&app, confirm(&code, password))
+            .await
+            .status(),
+        400
+    );
+    sqlx::query("UPDATE password_link_challenges SET requested_at=NOW()-INTERVAL '2 minutes'")
+        .execute(&pool)
+        .await?;
+    assert_eq!(test::call_service(&app, request(token)).await.status(), 202);
+    let code = take_code(&server);
+    sqlx::query("UPDATE password_link_challenges SET expires_at=NOW()-INTERVAL '1 minute'")
+        .execute(&pool)
+        .await?;
+    assert_eq!(
+        test::call_service(&app, confirm(&code, password))
+            .await
+            .status(),
+        400
+    );
+    sqlx::query("UPDATE users SET suspended=TRUE")
+        .execute(&pool)
+        .await?;
+    assert_eq!(
+        test::call_service(&app, confirm(&code, password))
+            .await
+            .status(),
+        401
+    );
+    assert_eq!(test::call_service(&app, request(token)).await.status(), 401);
+    assert!(
+        !sqlx::query_scalar::<_, bool>("SELECT password_login_enabled FROM users")
+            .fetch_one(&pool)
+            .await?
+    );
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn password_link_is_opt_in_and_mail_failure_invalidates_the_challenge()
+-> Result<(), Box<dyn Error>> {
+    use serde_json::json;
+    let Some(pool) = obtain_pool().await else {
+        return Ok(());
+    };
+    let _guard = DB_LOCK.lock().await;
+    reset_tables(&pool, &["users"]).await?;
+    let server = spawn_oauth_mock_server()?;
+    let disabled = build_state_with_oauth_config(
+        pool.clone(),
+        "secret",
+        &[],
+        oauth_test_config(&server.base_url),
+    );
+    let app = test::init_service(App::new().app_data(disabled).configure(routes::configure)).await;
+    let session: Value =
+        test::call_and_read_body_json(&app, apple_login("existing").to_request()).await;
+    let token = session["token"].as_str().unwrap();
+    let methods: Value = test::call_and_read_body_json(
+        &app,
+        authenticated_get("/me/login-methods", token).to_request(),
+    )
+    .await;
+    assert_eq!(
+        methods,
+        json!({"password_enabled":false,"can_add_password":false})
+    );
+    let request = || {
+        test::TestRequest::post()
+            .uri(LINK_REQUEST)
+            .insert_header(("Cookie", format!("{}={token}", session_cookie_name())))
+            .set_json(json!({"public_id":session["public_id"]}))
+            .to_request()
+    };
+    assert_eq!(test::call_service(&app, request()).await.status(), 503);
+    let mut broken = linking_state(&pool, &server).into_inner();
+    std::sync::Arc::get_mut(&mut broken)
+        .unwrap()
+        .password_link_mail_url = Some(format!("{}/unavailable", server.base_url));
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::from(broken))
+            .configure(routes::configure),
+    )
+    .await;
+    assert_eq!(test::call_service(&app, request()).await.status(), 503);
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT expires_at<=NOW() FROM password_link_challenges")
+            .fetch_one(&pool)
+            .await?
+    );
+    server.stop().await;
     Ok(())
 }

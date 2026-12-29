@@ -27,7 +27,7 @@
 
 ## ✨ Features
 
-- **Authentication**: JWT-based sessions with Argon2 password hashing
+- **Authentication**: JWT-based sessions with Argon2 password hashing and [verified password linking](docs/password-link.md)
 - **Event Management**: Create, update, and manage private events
 - **Invitations**: Email-based invites with customizable messages
 - **Item Lists**: Shared shopping lists for events
