@@ -20,7 +20,7 @@ Capacity is 1–500 **yes** replies across link generations, independent of pers
 
 ## Guest client and privacy
 
-Deliver the secret in a fragment of a first-party guest page, e.g. `/guest#<link-secret>`. Treat this as a client contract. The API does not host that page. Read the fragment into memory and clear it from history before telemetry or loading other resources. Do not send secrets in paths, queries, referrers, analytics, screenshots or logs. Avoid third-party scripts, preloaders and service worker caching. Set private no-store, no-referrer and noindex on the guest page. API responses include `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex, nofollow, noarchive`. Crawlers performing GET cannot create or modify any answer.
+Deliver the secret in a fragment of the first-party guest page planned at `/i#<link-secret>`. Treat this as a client contract. The API does not host that page. Read the fragment into memory and clear it from history before telemetry or loading other resources. Do not send secrets in paths, queries, referrers, analytics, screenshots or logs. Avoid third-party scripts, preloaders and service worker caching. Set private no-store, no-referrer and noindex on the guest page. API responses include `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex, nofollow, noarchive`. Crawlers performing GET cannot create or modify any answer.
 
 Use JSON bodies without account credentials. Submit only after deliberate user action.
 
