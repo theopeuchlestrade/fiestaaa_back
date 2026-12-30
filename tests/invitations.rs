@@ -629,3 +629,6 @@ async fn share_token_claim_rejects_expired_token() -> Result<(), Box<dyn Error>>
 
     Ok(())
 }
+
+#[path = "invitations/group_links.rs"]
+mod group_links;

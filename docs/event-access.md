@@ -27,3 +27,7 @@ handlers for [items](../src/routes/events/items.rs), [polls](../src/routes/event
 and [tickets](../src/routes/qr_codes.rs). The
 [push delivery guide](testing/push-delivery.md#poll-notification-access) documents
 who receives poll notifications.
+
+## Group responses
+
+[Account-free group responses](group-rsvps.md) are separate from membership. A guest receipt or organizer confirmation grants no event access.

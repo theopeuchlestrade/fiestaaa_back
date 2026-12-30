@@ -114,6 +114,7 @@ async fn main() -> std::io::Result<()> {
         ),
         geocoding_base_url: cfg.geocoding_base_url.clone(),
         geocoding_country_codes: cfg.geocoding_country_codes.clone(),
+        group_links_enabled: std::env::var("FIESTAAA_GROUP_LINKS_ENABLED").as_deref() == Ok("true"),
         password_link_mail_url: (std::env::var("FIESTAAA_PASSWORD_LINK_ENABLED").as_deref()
             == Ok("true"))
         .then(|| "https://api.resend.com/emails".to_owned()),
