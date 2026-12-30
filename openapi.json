@@ -1757,6 +1757,243 @@
         }
       }
     },
+    "/events/{event_id}/group-link": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "operationId": "settings",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner settings and current occupancy without the link secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupLinkStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "Not owner or never configured"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Create or rotate the sole group link. Rotating preserves responses and occupied places.",
+        "operationId": "enable",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "New secret, display once in a URL fragment only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not owner or disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Closed, date mismatch or occupied places exceed requested limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "events"
+        ],
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sharing disabled, even if already revoked"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "Not owner"
+          }
+        }
+      }
+    },
+    "/events/{event_id}/group-responses": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "operationId": "responses",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unverified replies for the organizer only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GuestResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "Not owner"
+          }
+        }
+      }
+    },
+    "/events/{event_id}/group-responses/{response_id}/review": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "operationId": "review",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "response_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupReview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Final organizer decision, grants no access"
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "404": {
+            "description": "Not owner"
+          },
+          "409": {
+            "description": "Closed, unavailable or already decided"
+          }
+        }
+      }
+    },
     "/events/{event_id}/invitations": {
       "get": {
         "tags": [
@@ -3441,6 +3678,132 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/group/correct": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "operationId": "correct",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupCorrection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "One correction per pending reply, identical retry accepted"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "409": {
+            "description": "Capacity reached or correction spent"
+          },
+          "410": {
+            "description": "Link or receipt unavailable"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
+    },
+    "/group/preview": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "operationId": "preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Read only, organizer-approved fields only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "410": {
+            "description": "Link unavailable"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
+    },
+    "/group/respond": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "operationId": "respond",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Existing receipt for retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Independent unverified answer, no membership",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name, request ID or JSON"
+          },
+          "409": {
+            "description": "Capacity reached or retry payload changed"
+          },
+          "410": {
+            "description": "Link unavailable"
+          },
+          "429": {
+            "description": "Rate limited"
           }
         }
       }
@@ -6568,6 +6931,245 @@
           },
           "handle": {
             "type": "string"
+          }
+        }
+      },
+      "GroupAnswer": {
+        "type": "object",
+        "required": [
+          "token",
+          "request_id",
+          "name",
+          "attending"
+        ],
+        "properties": {
+          "attending": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Secret UUIDv4 generated once by the browser for this submission.",
+            "writeOnly": true
+          },
+          "token": {
+            "type": "string",
+            "format": "uuid",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "GroupCorrection": {
+        "type": "object",
+        "required": [
+          "token",
+          "response_id",
+          "correction_token",
+          "name",
+          "attending"
+        ],
+        "properties": {
+          "attending": {
+            "type": "boolean"
+          },
+          "correction_token": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1
+          },
+          "response_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string",
+            "format": "uuid",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "GroupLink": {
+        "type": "object",
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "UTC Unix seconds, capped at the event cutoff."
+          },
+          "token": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "GroupLinkStatus": {
+        "type": "object",
+        "required": [
+          "active",
+          "label",
+          "date",
+          "capacity",
+          "occupied",
+          "expires_at"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "capacity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "date": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "label": {
+            "type": "string"
+          },
+          "occupied": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "GroupPreview": {
+        "type": "object",
+        "required": [
+          "label",
+          "date"
+        ],
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "GroupPreviewRequest": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "format": "uuid",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "GroupReceipt": {
+        "type": "object",
+        "required": [
+          "response_id",
+          "correction_token"
+        ],
+        "properties": {
+          "correction_token": {
+            "type": "string"
+          },
+          "response_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "GroupReview": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/GuestDecision"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GroupSettings": {
+        "type": "object",
+        "required": [
+          "label",
+          "date",
+          "capacity",
+          "ttl_hours"
+        ],
+        "properties": {
+          "capacity": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 500,
+            "minimum": 1
+          },
+          "date": {
+            "type": "string",
+            "description": "Explicit approval of the current event date (YYYY-MM-DD)."
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1
+          },
+          "ttl_hours": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 720,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "GuestDecision": {
+        "type": "string",
+        "enum": [
+          "confirmed",
+          "dismissed"
+        ]
+      },
+      "GuestResponse": {
+        "type": "object",
+        "required": [
+          "response_id",
+          "name",
+          "attending",
+          "decision"
+        ],
+        "properties": {
+          "attending": {
+            "type": "boolean"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "Unverified self-description. Never interpret as an account or render as markup."
+          },
+          "response_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

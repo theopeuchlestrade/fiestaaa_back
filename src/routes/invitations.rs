@@ -25,7 +25,7 @@ async fn claims_email(req: &HttpRequest, state: &AppState) -> Result<String, Htt
     Ok(claims.sub.to_lowercase())
 }
 
-fn invitation_rate_limit_remote(req: &HttpRequest, state: &AppState) -> String {
+pub(crate) fn invitation_rate_limit_remote(req: &HttpRequest, state: &AppState) -> String {
     if state.trust_proxy_headers {
         return req
             .connection_info()

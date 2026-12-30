@@ -59,6 +59,14 @@ use crate::models::{
         crate::routes::events::core::update_event,
         crate::routes::events::core::delete_event,
         crate::routes::events::core::restore_event,
+        crate::routes::events::group_links::settings,
+        crate::routes::events::group_links::enable,
+        crate::routes::events::group_links::revoke,
+        crate::routes::events::group_links::responses,
+        crate::routes::events::group_links::review,
+        crate::routes::events::group_links::preview,
+        crate::routes::events::group_links::respond,
+        crate::routes::events::group_links::correct,
         crate::routes::events::share_links::create_share_link,
         crate::routes::events::share_links::claim_share_link,
         crate::routes::events::address::search_address,
@@ -205,7 +213,7 @@ mod tests {
         let document = serde_json::to_string_pretty(&ApiDoc::openapi()).expect("OpenAPI JSON");
         assert_eq!(
             sha256_hex(&document),
-            "d1e31aee0566576b9f65cea3b693ff2940e972651a4d8dfa43c2a7c81cff0529",
+            "7bb76374aad3b88ce5482d0ae2256121b58e1c58814b9221acdeff23a5e0212a",
             "OpenAPI changed: review the generated contract, then update this hash"
         );
     }

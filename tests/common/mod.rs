@@ -153,6 +153,7 @@ fn build_state_with_avatar_storage_and_oauth_config(
         geocoding_http_client: fiestaaa_back::build_geocoding_http_client("Fiestaaa-tests"),
         geocoding_base_url: "https://nominatim.openstreetmap.org".into(),
         geocoding_country_codes: None,
+        group_links_enabled: false,
         password_link_mail_url: None,
         invitation_email_sender: None,
         invitation_email_api_key: None,

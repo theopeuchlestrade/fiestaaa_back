@@ -30,6 +30,7 @@ use time::{Date, OffsetDateTime, Time};
 pub(crate) mod address;
 pub(crate) mod core;
 pub(crate) mod expenses;
+pub(crate) mod group_links;
 pub(crate) mod items;
 pub(crate) mod listing;
 pub(crate) mod polls;

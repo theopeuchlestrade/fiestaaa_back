@@ -23,6 +23,7 @@
     {
       "name": "permissions-participation",
       "paths": [
+        "src/routes/events/group_links.rs",
         "src/routes/event_access.rs",
         "src/routes/invitations.rs",
         "src/routes/friends.rs",

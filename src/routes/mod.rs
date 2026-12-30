@@ -18,6 +18,7 @@ pub mod safety;
 pub mod users;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
+    events::group_links::configure(cfg);
     cfg.service(safety::resolve_user)
         .service(safety::list_blocks)
         .service(safety::block)
