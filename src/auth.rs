@@ -357,6 +357,10 @@ fn session_cookie_token(req: &HttpRequest) -> Option<String> {
     token
 }
 
+pub(crate) fn session_hash(req: &HttpRequest) -> Result<String, HttpResponse> {
+    extract_token_from_auth(req).map(|token| token_hash(&token))
+}
+
 fn extract_token_from_auth(req: &HttpRequest) -> Result<String, HttpResponse> {
     let header = req
         .headers()

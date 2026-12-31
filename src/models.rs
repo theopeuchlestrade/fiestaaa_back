@@ -540,6 +540,9 @@ pub struct PaymentProviderPayload {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct DeviceRegisterPayload {
+    /// Web v1 only. Random UUIDv4 per browser session, reused on device refresh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_binding: Option<uuid::Uuid>,
     /// Device identifier: FCM registration token or Firebase Installation ID
     pub token: String,
     /// Identifier kind: "token" (FCM registration token, default) or "fid"
@@ -555,6 +558,9 @@ pub struct DeviceRegisterPayload {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct DeviceRefreshPayload {
+    /// Web v1 only. Random UUIDv4 per browser session, reused on device refresh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_binding: Option<uuid::Uuid>,
     pub old_token: String,
     pub new_token: String,
     /// Identifier kind for new_token: "token" (default) or "fid"

@@ -4458,8 +4458,28 @@
               }
             }
           },
+          "403": {
+            "description": "Device or session binding conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Web push v1 unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -4518,8 +4538,28 @@
               }
             }
           },
+          "403": {
+            "description": "Device or session binding conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Web push v1 unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -5964,6 +6004,14 @@
               "string",
               "null"
             ]
+          },
+          "web_binding": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Web v1 only. Random UUIDv4 per browser session, reused on device refresh."
           }
         }
       },
@@ -6002,6 +6050,14 @@
           "token": {
             "type": "string",
             "description": "Device identifier: FCM registration token or Firebase Installation ID"
+          },
+          "web_binding": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Web v1 only. Random UUIDv4 per browser session, reused on device refresh."
           }
         }
       },
