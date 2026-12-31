@@ -61,6 +61,7 @@ async fn device_registration_refresh_and_delete_flow() -> Result<(), Box<dyn Err
             .uri("/me/devices")
             .insert_header(("Authorization", format!("Bearer {}", token.clone())))
             .set_json(&DeviceRegisterPayload {
+                web_binding: None,
                 kind: None,
                 token: "device-token-1".into(),
                 platform: "web".into(),
@@ -98,6 +99,7 @@ async fn device_registration_refresh_and_delete_flow() -> Result<(), Box<dyn Err
             .uri("/me/devices/refresh")
             .insert_header(("Authorization", format!("Bearer {}", token.clone())))
             .set_json(&DeviceRefreshPayload {
+                web_binding: None,
                 kind: None,
                 old_token: "device-token-1".into(),
                 new_token: "device-token-2".into(),
@@ -274,6 +276,7 @@ async fn device_registration_rejects_invalid_payloads() -> Result<(), Box<dyn Er
             .uri("/me/devices")
             .insert_header(("Authorization", format!("Bearer {}", token.clone())))
             .set_json(&DeviceRegisterPayload {
+                web_binding: None,
                 kind: None,
                 token: "   ".into(),
                 platform: "web".into(),
@@ -291,6 +294,7 @@ async fn device_registration_rejects_invalid_payloads() -> Result<(), Box<dyn Er
             .uri("/me/devices")
             .insert_header(("Authorization", format!("Bearer {}", token.clone())))
             .set_json(&DeviceRegisterPayload {
+                web_binding: None,
                 kind: None,
                 token: "device-token".into(),
                 platform: "desktop".into(),
@@ -567,6 +571,7 @@ async fn cross_user_device_token_takeover_is_rejected() -> Result<(), Box<dyn Er
             .uri("/me/devices")
             .insert_header(("Authorization", format!("Bearer {}", victim_token)))
             .set_json(&DeviceRegisterPayload {
+                web_binding: None,
                 kind: None,
                 token: "shared-token".into(),
                 platform: "web".into(),
@@ -589,6 +594,7 @@ async fn cross_user_device_token_takeover_is_rejected() -> Result<(), Box<dyn Er
                 format!("Bearer {}", attacker_token.clone()),
             ))
             .set_json(&DeviceRegisterPayload {
+                web_binding: None,
                 kind: None,
                 token: "shared-token".into(),
                 platform: "android".into(),
@@ -622,6 +628,7 @@ async fn cross_user_device_token_takeover_is_rejected() -> Result<(), Box<dyn Er
             .uri("/me/devices/refresh")
             .insert_header(("Authorization", format!("Bearer {}", attacker_token)))
             .set_json(&DeviceRefreshPayload {
+                web_binding: None,
                 kind: None,
                 old_token: String::new(),
                 new_token: "shared-token".into(),

@@ -96,6 +96,20 @@ static EMAIL_ERRORS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
     .expect("register fiestaaa_email_errors_total")
 });
 
+static PUSH_DELIVERIES_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    register_int_counter_vec!(
+        "fiestaaa_push_deliveries_total",
+        "Device delivery attempts, repeated attempts and transport outcomes. Acceptance is not display.",
+        &["platform", "outcome"]
+    ).expect("register fiestaaa_push_deliveries_total")
+});
+
+pub(crate) fn record_push_delivery(platform: &'static str, outcome: &'static str) {
+    PUSH_DELIVERIES_TOTAL
+        .with_label_values(&[platform, outcome])
+        .inc();
+}
+
 static PUSH_ERRORS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
     register_int_counter_vec!(
         "fiestaaa_push_errors_total",
@@ -238,6 +252,7 @@ pub fn render_prometheus() -> Result<String, prometheus::Error> {
     Lazy::force(&INVITATION_ERRORS_TOTAL);
     Lazy::force(&EMAIL_ERRORS_TOTAL);
     Lazy::force(&PUSH_ERRORS_TOTAL);
+    Lazy::force(&PUSH_DELIVERIES_TOTAL);
     Lazy::force(&API_LIST_CLIENTS_TOTAL);
     crate::user_metrics::force_registered();
 

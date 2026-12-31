@@ -1,12 +1,12 @@
 use actix_web::{HttpRequest, HttpResponse, Responder, post, web};
 
 use crate::{
-    auth::extract_active_claims_from_auth,
+    auth::{AuthenticatedUser, session_hash},
     models::{
         DeviceDeletePayload, DeviceRefreshPayload, DeviceRegisterPayload, ErrorResponse,
         StatusResponse,
     },
-    notifications::{DeviceTokenKind, find_user_id_by_email},
+    notifications::DeviceTokenKind,
     state::AppState,
 };
 
@@ -27,18 +27,106 @@ fn normalize_token_kind(raw: Option<&str>) -> Option<DeviceTokenKind> {
     }
 }
 
-async fn current_user_id(req: &HttpRequest, state: &AppState) -> Result<i64, HttpResponse> {
-    let claims = extract_active_claims_from_auth(req, &state.db, &state.jwt_secret).await?;
-    match find_user_id_by_email(&state.db, &claims.sub).await {
-        Ok(Some(id)) => Ok(id),
-        Ok(None) => Err(HttpResponse::Unauthorized().json(ErrorResponse {
-            error: "user_not_found".into(),
+fn db_error() -> HttpResponse {
+    HttpResponse::InternalServerError().json(ErrorResponse {
+        error: "db_error".into(),
+        details: None,
+    })
+}
+
+fn binding_error() -> HttpResponse {
+    HttpResponse::BadRequest().json(ErrorResponse {
+        error: "invalid_web_binding".into(),
+        details: None,
+    })
+}
+
+fn validate_binding(
+    state: &AppState,
+    platform: &str,
+    binding: Option<uuid::Uuid>,
+) -> Result<(), HttpResponse> {
+    let Some(binding) = binding else {
+        return Ok(());
+    };
+    if platform != "web"
+        || binding.get_version() != Some(uuid::Version::Random)
+        || binding.get_variant() != uuid::Variant::RFC4122
+    {
+        return Err(binding_error());
+    }
+    if !state.notifications.web_push_available() {
+        return Err(HttpResponse::ServiceUnavailable().json(ErrorResponse {
+            error: "web_push_unavailable".into(),
             details: None,
-        })),
-        Err(_) => Err(HttpResponse::InternalServerError().json(ErrorResponse {
-            error: "db_error".into(),
-            details: None,
-        })),
+        }));
+    }
+    Ok(())
+}
+
+// A binding is opt-in. Avoid downgrading an enrolled browser to the legacy
+// notification path if an old tab sends a registration without the binding.
+struct DeviceWrite<'a> {
+    token: &'a str,
+    kind: DeviceTokenKind,
+    platform: &'a str,
+    locale: Option<&'a str>,
+    app_version: Option<&'a str>,
+    binding: Option<uuid::Uuid>,
+}
+
+async fn save_device(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    req: &HttpRequest,
+    user: &AuthenticatedUser,
+    device: DeviceWrite<'_>,
+    status: &str,
+) -> HttpResponse {
+    let session = if device.binding.is_some() {
+        match session_hash(req) {
+            Ok(value) => Some(value),
+            Err(resp) => return resp,
+        }
+    } else {
+        None
+    };
+    let res = sqlx::query(
+        "INSERT INTO user_devices (user_id,fcm_token_ciphertext,fcm_token_lookup_hash,token_kind,platform,
+            locale,app_version,created_at,last_seen,disabled_at,web_binding,web_session_hash,web_session_version,web_session_expires_at)
+         VALUES ($1,fiestaaa_encrypt_text($2),fiestaaa_lookup_text($2),$3,$4,$5,$6,NOW(),NOW(),NULL,$7,$8,$9,to_timestamp($10))
+         ON CONFLICT (fcm_token_lookup_hash)
+         DO UPDATE SET token_kind=EXCLUDED.token_kind, platform=EXCLUDED.platform,locale=EXCLUDED.locale,
+             app_version=EXCLUDED.app_version,last_seen=NOW(),disabled_at=NULL,web_binding=EXCLUDED.web_binding,
+             web_session_hash=EXCLUDED.web_session_hash,web_session_version=EXCLUDED.web_session_version,
+             web_session_expires_at=EXCLUDED.web_session_expires_at
+         WHERE user_devices.user_id=EXCLUDED.user_id AND
+             (user_devices.web_binding IS NULL OR (EXCLUDED.web_binding IS NOT NULL AND
+                (user_devices.web_binding<>EXCLUDED.web_binding OR user_devices.web_session_hash=EXCLUDED.web_session_hash)))")
+        .bind(user.id)
+        .bind(device.token)
+        .bind(device.kind.as_str())
+        .bind(device.platform)
+        .bind(device.locale)
+        .bind(device.app_version)
+        .bind(device.binding)
+        .bind(session)
+        .bind(device.binding.map(|_|user.session_version))
+        .bind(device.binding.map(|_|user.exp as f64))
+        .execute(&mut *tx).await;
+    match res {
+        Ok(result) if result.rows_affected() == 0 => {
+            HttpResponse::Forbidden().json(ErrorResponse {
+                error: "token_belongs_to_another_user".into(),
+                details: None,
+            })
+        }
+        Ok(_) => match tx.commit().await {
+            Ok(()) => HttpResponse::Ok().json(StatusResponse {
+                status: status.into(),
+            }),
+            Err(_) => db_error(),
+        },
+        Err(_) => db_error(),
     }
 }
 
@@ -51,6 +139,8 @@ async fn current_user_id(req: &HttpRequest, state: &AppState) -> Result<i64, Htt
         (status = 200, description = "Token saved", body = StatusResponse),
         (status = 400, description = "Invalid payload", body = ErrorResponse),
         (status = 401, description = "Authentication required", body = ErrorResponse),
+        (status = 403, description = "Device or session binding conflict", body = ErrorResponse),
+        (status = 503, description = "Web push v1 unavailable", body = ErrorResponse),
         (status = 500, description = "Database error", body = ErrorResponse)
     )
 )]
@@ -58,13 +148,9 @@ async fn current_user_id(req: &HttpRequest, state: &AppState) -> Result<i64, Htt
 pub async fn register_device(
     state: web::Data<AppState>,
     req: HttpRequest,
+    user: AuthenticatedUser,
     payload: web::Json<DeviceRegisterPayload>,
 ) -> impl Responder {
-    let user_id = match current_user_id(&req, state.get_ref()).await {
-        Ok(id) => id,
-        Err(resp) => return resp,
-    };
-
     let payload = payload.into_inner();
     let token = payload.token.trim();
     if token.is_empty() {
@@ -88,53 +174,28 @@ pub async fn register_device(
         });
     };
 
-    let res = sqlx::query(
-        "INSERT INTO user_devices (
-            user_id,
-            fcm_token_ciphertext,
-            fcm_token_lookup_hash,
-            token_kind,
-            platform,
-            locale,
-            app_version,
-            created_at,
-            last_seen,
-            disabled_at
-         )
-         VALUES ($1, fiestaaa_encrypt_text($2), fiestaaa_lookup_text($2), $3, $4, $5, $6, NOW(), NOW(), NULL)
-         ON CONFLICT (fcm_token_lookup_hash)
-         DO UPDATE SET token_kind = EXCLUDED.token_kind,
-                       platform = EXCLUDED.platform,
-                       locale = EXCLUDED.locale,
-                       app_version = EXCLUDED.app_version,
-                       last_seen = NOW(),
-                       disabled_at = NULL
-         WHERE user_devices.user_id = EXCLUDED.user_id",
-    )
-    .bind(user_id)
-    .bind(token)
-    .bind(token_kind.as_str())
-    .bind(platform)
-    .bind(payload.locale.as_deref())
-    .bind(payload.app_version.as_deref())
-    .execute(&state.db)
-    .await;
-
-    match res {
-        Ok(result) if result.rows_affected() == 0 => {
-            HttpResponse::Forbidden().json(ErrorResponse {
-                error: "token_belongs_to_another_user".into(),
-                details: None,
-            })
-        }
-        Ok(_) => HttpResponse::Ok().json(StatusResponse {
-            status: "saved".into(),
-        }),
-        Err(_) => HttpResponse::InternalServerError().json(ErrorResponse {
-            error: "db_error".into(),
-            details: None,
-        }),
+    if let Err(resp) = validate_binding(&state, &platform, payload.web_binding) {
+        return resp;
     }
+    let tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(_) => return db_error(),
+    };
+    save_device(
+        tx,
+        &req,
+        &user,
+        DeviceWrite {
+            token,
+            kind: token_kind,
+            platform: &platform,
+            locale: payload.locale.as_deref(),
+            app_version: payload.app_version.as_deref(),
+            binding: payload.web_binding,
+        },
+        "saved",
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -146,6 +207,8 @@ pub async fn register_device(
         (status = 200, description = "Token refreshed", body = StatusResponse),
         (status = 400, description = "Invalid payload", body = ErrorResponse),
         (status = 401, description = "Authentication required", body = ErrorResponse),
+        (status = 403, description = "Device or session binding conflict", body = ErrorResponse),
+        (status = 503, description = "Web push v1 unavailable", body = ErrorResponse),
         (status = 500, description = "Database error", body = ErrorResponse)
     )
 )]
@@ -153,13 +216,9 @@ pub async fn register_device(
 pub async fn refresh_device(
     state: web::Data<AppState>,
     req: HttpRequest,
+    user: AuthenticatedUser,
     payload: web::Json<DeviceRefreshPayload>,
 ) -> impl Responder {
-    let user_id = match current_user_id(&req, state.get_ref()).await {
-        Ok(id) => id,
-        Err(resp) => return resp,
-    };
-
     let payload = payload.into_inner();
     let old_token = payload.old_token.trim();
     let new_token = payload.new_token.trim();
@@ -179,27 +238,30 @@ pub async fn refresh_device(
 
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
-        Err(_) => {
-            return HttpResponse::InternalServerError().json(ErrorResponse {
-                error: "db_error".into(),
-                details: None,
-            });
+        Err(_) => return db_error(),
+    };
+    // Check the previous subscription under lock before switching identifiers.
+    let old = if old_token.is_empty() {
+        None
+    } else {
+        match sqlx::query_as::<_, (String, Option<uuid::Uuid>, Option<String>)>(
+            "SELECT platform,web_binding,web_session_hash FROM user_devices
+             WHERE user_id=$1 AND fiestaaa_lookup_matches(fcm_token_lookup_hash,$2) FOR UPDATE",
+        )
+        .bind(user.id)
+        .bind(old_token)
+        .fetch_optional(&mut *tx)
+        .await
+        {
+            Ok(row) => row,
+            Err(_) => return db_error(),
         }
     };
-
-    if !old_token.is_empty() {
-        let _ = sqlx::query(
-            "UPDATE user_devices
-             SET disabled_at = NOW()
-             WHERE user_id = $1
-               AND fiestaaa_lookup_matches(fcm_token_lookup_hash, $2)",
-        )
-        .bind(user_id)
-        .bind(old_token)
-        .execute(&mut *tx)
-        .await;
+    if let Some((_, Some(binding), hash)) = &old
+        && (Some(*binding) != payload.web_binding || session_hash(&req).ok() != *hash)
+    {
+        return binding_error();
     }
-
     let platform = match payload.platform.as_deref() {
         Some(raw) => match normalize_platform(raw) {
             Some(p) => Some(p),
@@ -214,84 +276,37 @@ pub async fn refresh_device(
         None => None,
     };
 
-    let final_platform = if let Some(p) = platform {
-        p
-    } else {
-        match sqlx::query_scalar::<_, String>(
-            "SELECT platform
-             FROM user_devices
-             WHERE user_id = $1
-               AND fiestaaa_lookup_matches(fcm_token_lookup_hash, $2)",
-        )
-        .bind(user_id)
-        .bind(old_token)
-        .fetch_optional(&mut *tx)
-        .await
-        {
-            Ok(Some(p)) => p,
-            _ => "web".to_string(),
-        }
-    };
-
-    let res = sqlx::query(
-        "INSERT INTO user_devices (
-            user_id,
-            fcm_token_ciphertext,
-            fcm_token_lookup_hash,
-            token_kind,
-            platform,
-            locale,
-            app_version,
-            created_at,
-            last_seen,
-            disabled_at
-         )
-         VALUES ($1, fiestaaa_encrypt_text($2), fiestaaa_lookup_text($2), $3, $4, $5, $6, NOW(), NOW(), NULL)
-         ON CONFLICT (fcm_token_lookup_hash)
-         DO UPDATE SET token_kind = EXCLUDED.token_kind,
-                       platform = EXCLUDED.platform,
-                       locale = EXCLUDED.locale,
-                       app_version = EXCLUDED.app_version,
-                       last_seen = NOW(),
-                       disabled_at = NULL
-         WHERE user_devices.user_id = EXCLUDED.user_id",
-    )
-    .bind(user_id)
-    .bind(new_token)
-    .bind(token_kind.as_str())
-    .bind(final_platform)
-    .bind(payload.locale.as_deref())
-    .bind(payload.app_version.as_deref())
-    .execute(&mut *tx)
-    .await;
-
-    let res = match res {
-        Ok(result) if result.rows_affected() == 0 => {
-            let _ = tx.rollback().await;
-            return HttpResponse::Forbidden().json(ErrorResponse {
-                error: "token_belongs_to_another_user".into(),
-                details: None,
-            });
-        }
-        Ok(_) => tx.commit().await,
-        Err(_) => {
-            let _ = tx.rollback().await;
-            return HttpResponse::InternalServerError().json(ErrorResponse {
-                error: "db_error".into(),
-                details: None,
-            });
-        }
-    };
-
-    match res {
-        Ok(_) => HttpResponse::Ok().json(StatusResponse {
-            status: "refreshed".into(),
-        }),
-        Err(_) => HttpResponse::InternalServerError().json(ErrorResponse {
-            error: "db_error".into(),
-            details: None,
-        }),
+    let final_platform = platform
+        .as_deref()
+        .or_else(|| old.as_ref().map(|r| r.0.as_str()))
+        .unwrap_or("web");
+    if let Err(resp) = validate_binding(&state, final_platform, payload.web_binding) {
+        return resp;
     }
+    if old.is_some() && sqlx::query("UPDATE user_devices SET disabled_at=NOW() WHERE user_id=$1 AND fiestaaa_lookup_matches(fcm_token_lookup_hash,$2)")
+        .bind(user.id)
+        .bind(old_token)
+        .execute(&mut *tx)
+        .await
+        .is_err()
+    {
+        return db_error();
+    }
+    save_device(
+        tx,
+        &req,
+        &user,
+        DeviceWrite {
+            token: new_token,
+            kind: token_kind,
+            platform: final_platform,
+            locale: payload.locale.as_deref(),
+            app_version: payload.app_version.as_deref(),
+            binding: payload.web_binding,
+        },
+        "refreshed",
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -307,25 +322,25 @@ pub async fn refresh_device(
 #[post("/me/devices/revoke")]
 pub async fn delete_device(
     state: web::Data<AppState>,
-    req: HttpRequest,
+    user: AuthenticatedUser,
     payload: web::Json<DeviceDeletePayload>,
 ) -> impl Responder {
-    let user_id = match current_user_id(&req, state.get_ref()).await {
-        Ok(id) => id,
-        Err(resp) => return resp,
-    };
     let token = payload.into_inner().token;
 
-    let _ = sqlx::query(
+    if sqlx::query(
         "UPDATE user_devices
          SET disabled_at = NOW()
          WHERE user_id = $1
            AND fiestaaa_lookup_matches(fcm_token_lookup_hash, $2)",
     )
-    .bind(user_id)
+    .bind(user.id)
     .bind(token.trim())
     .execute(&state.db)
-    .await;
+    .await
+    .is_err()
+    {
+        return db_error();
+    }
 
     HttpResponse::Ok().json(StatusResponse {
         status: "deleted".into(),

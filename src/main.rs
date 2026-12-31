@@ -100,7 +100,8 @@ async fn main() -> std::io::Result<()> {
         redis_client.clone(),
         http_client.clone(),
         cfg.notification_dedup_ttl_seconds,
-    );
+    )
+    .with_web_push_v1(std::env::var("FIESTAAA_WEB_PUSH_V1_ENABLED").as_deref() == Ok("true"));
     notifications::NotificationOutboxWorker::new(pool.clone(), notifications.clone()).start();
     let state = web::Data::new(state::AppState {
         apple_config: fiestaaa_back::apple::AppleConfig::from_env(),

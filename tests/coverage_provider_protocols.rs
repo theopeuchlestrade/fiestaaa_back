@@ -58,6 +58,39 @@ fn identity(pem: &str, sub: &str, aud: &str) -> String {
     jsonwebtoken::encode(&header,&json!({"sub":sub,"aud":aud,"iss":"https://appleid.apple.com","exp":now_ts()+3600,"email":"provider@example.invalid","email_verified":true}),&EncodingKey::from_rsa_pem(pem.as_bytes()).unwrap()).unwrap()
 }
 
+fn loopback_v1(server: &coverage_http::MockServer) -> Result<NotificationService, Box<dyn Error>> {
+    server.response(
+        "/oauth-token",
+        200,
+        json!({"access_token":"fixture-access-token","expires_in":3600,"token_type":"Bearer"}),
+    );
+    let (pem, _) = signing_key();
+    let files = FixtureFiles::new();
+    let path = files.0.join("service-account.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(
+            &json!({"type":"service_account","project_id":"fixture-project","private_key_id":"fixture-key","private_key":pem,"client_email":"fixture@example.invalid","client_id":"fixture-client","token_uri":format!("{}/oauth-token",server.base)}),
+        )?,
+    )?;
+    let service = NotificationService::new(
+        None,
+        Some(path.to_string_lossy().into_owned()),
+        None,
+        None,
+        fiestaaa_back::build_http_client("loopback-fixture"),
+        30,
+    )
+    .with_test_endpoints(
+        format!("{}/legacy", server.base),
+        format!("{}/v1", server.base),
+    );
+    Ok(service)
+}
+
+#[path = "providers/web_push.rs"]
+mod web_push;
+
 #[actix_web::test]
 async fn legacy_push_preserves_http_acknowledgement_and_retires_rejected_tokens()
 -> Result<(), Box<dyn Error>> {
@@ -189,32 +222,7 @@ async fn fcm_v1_uses_local_oauth_and_validates_provider_errors_and_token_retirem
     let id = user(&pool).await;
     device(&pool, id, "fixture-v1-device").await;
     let server = coverage_http::MockServer::start();
-    server.response(
-        "/oauth-token",
-        200,
-        json!({"access_token":"fixture-access-token","expires_in":3600,"token_type":"Bearer"}),
-    );
-    let (pem, _) = signing_key();
-    let files = FixtureFiles::new();
-    let path = files.0.join("service-account.json");
-    std::fs::write(
-        &path,
-        serde_json::to_vec(
-            &json!({"type":"service_account","project_id":"fixture-project","private_key_id":"fixture-key","private_key":pem,"client_email":"fixture@example.invalid","client_id":"fixture-client","token_uri":format!("{}/oauth-token",server.base)}),
-        )?,
-    )?;
-    let service = NotificationService::new(
-        None,
-        Some(path.to_string_lossy().into_owned()),
-        None,
-        None,
-        fiestaaa_back::build_http_client("loopback-fixture"),
-        30,
-    )
-    .with_test_endpoints(
-        format!("{}/legacy", server.base),
-        format!("{}/v1", server.base),
-    );
+    let service = loopback_v1(&server)?;
     assert!(service.is_enabled());
     let message = NotificationMessage {
         title: "Fixture",
@@ -268,6 +276,7 @@ async fn fcm_v1_uses_local_oauth_and_validates_provider_errors_and_token_retirem
             .fetch_one(&pool)
             .await?;
     assert!(disabled);
+    let files = FixtureFiles::new();
     let invalid = NotificationService::new(
         None,
         Some(files.0.join("missing.json").to_string_lossy().into_owned()),
@@ -297,32 +306,7 @@ async fn fcm_v1_addresses_fids_with_the_fid_field_and_retires_them() -> Result<(
     let id = user(&pool).await;
     device_with_kind(&pool, id, "fixture-fid-device", "fid").await;
     let server = coverage_http::MockServer::start();
-    server.response(
-        "/oauth-token",
-        200,
-        json!({"access_token":"fixture-access-token","expires_in":3600,"token_type":"Bearer"}),
-    );
-    let (pem, _) = signing_key();
-    let files = FixtureFiles::new();
-    let path = files.0.join("service-account.json");
-    std::fs::write(
-        &path,
-        serde_json::to_vec(
-            &json!({"type":"service_account","project_id":"fixture-project","private_key_id":"fixture-key","private_key":pem,"client_email":"fixture@example.invalid","client_id":"fixture-client","token_uri":format!("{}/oauth-token",server.base)}),
-        )?,
-    )?;
-    let service = NotificationService::new(
-        None,
-        Some(path.to_string_lossy().into_owned()),
-        None,
-        None,
-        fiestaaa_back::build_http_client("loopback-fixture"),
-        30,
-    )
-    .with_test_endpoints(
-        format!("{}/legacy", server.base),
-        format!("{}/v1", server.base),
-    );
+    let service = loopback_v1(&server)?;
     let message = NotificationMessage {
         title: "Fixture",
         body: "Fictional",
